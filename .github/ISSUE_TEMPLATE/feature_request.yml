@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an idea or improvement for ADInternals Lens
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Design constraints
+      options:
+        - label: It keeps the tool read-only (no writes to the directory or the DCs).
+        - label: It keeps working without elevation and without extra runtime dependencies.

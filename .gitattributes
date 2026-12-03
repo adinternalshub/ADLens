@@ -1,0 +1,16 @@
+# Windows sources and scripts check out with CRLF; docs stay LF.
+* text=auto
+
+*.cs       text eol=crlf
+*.config   text eol=crlf
+*.manifest text eol=crlf
+*.cmd      text eol=crlf
+*.bat      text eol=crlf
+*.ps1      text eol=crlf
+
+*.md       text eol=lf
+*.yml      text eol=lf
+
+# Binary assets
+*.ico   binary
+*.png   binary

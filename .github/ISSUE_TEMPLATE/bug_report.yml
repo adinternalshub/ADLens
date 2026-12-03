@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a problem with ADInternals Lens
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug. **Do not paste real distinguished names, account names, host names or domain names from a production environment** - replace them first.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: About tab, or ADLens.exe version.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Windows version of the machine running the tool, .NET Framework version, and the DC operating systems.
+      placeholder: "Windows 11 23H2, .NET Framework 4.8.1, DCs on Windows Server 2022"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Tab and buttons, or the command line (replace real names). A redacted snapshot (--save) helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Output or error message (redacted)
+      render: text

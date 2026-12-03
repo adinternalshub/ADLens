@@ -1,0 +1,23 @@
+# ===== Build output =====
+[Bb]in/
+[Oo]bj/
+*.exe
+*.pdb
+
+# ===== Editors =====
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# ===== Tool output - never commit real snapshots or reports =====
+*-meta.json
+*-report.html
+forest-snapshot.json
+!samples/**
+
+# ===== OS =====
+Thumbs.db
+Desktop.ini
+.DS_Store

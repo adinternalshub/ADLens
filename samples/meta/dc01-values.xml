@@ -1,0 +1,56 @@
+<DS_REPL_VALUE_META_DATA>
+	<pszAttributeName>member</pszAttributeName>
+	<pszObjectDn>CN=Administrator,CN=Users,DC=lab,DC=local</pszObjectDn>
+	<cbData>0</cbData>
+	<pbData></pbData>
+	<ftimeDeleted>1601-01-01T00:00:00Z</ftimeDeleted>
+	<ftimeCreated>2023-03-10T09:12:44Z</ftimeCreated>
+	<dwVersion>1</dwVersion>
+	<ftimeLastOriginatingChange>2023-03-10T09:12:44Z</ftimeLastOriginatingChange>
+	<uuidLastOriginatingDsaInvocationID>5f1c2a3b-1111-4a2b-8c3d-000000000002</uuidLastOriginatingDsaInvocationID>
+	<usnOriginatingChange>12802</usnOriginatingChange>
+	<usnLocalChange>12802</usnLocalChange>
+	<pszLastOriginatingDsaDN>CN=NTDS Settings\0ADEL:6b2f4c1e-0000-4d6a-9b1e-1f2e3d4c5b6a,CN=OLDDC01,CN=Servers,CN=Hub-Site,CN=Sites,CN=Configuration,DC=lab,DC=local</pszLastOriginatingDsaDN>
+</DS_REPL_VALUE_META_DATA>
+<DS_REPL_VALUE_META_DATA>
+	<pszAttributeName>member</pszAttributeName>
+	<pszObjectDn>CN=Anil Kumar,OU=Admins,DC=lab,DC=local</pszObjectDn>
+	<cbData>0</cbData>
+	<pbData></pbData>
+	<ftimeDeleted>1601-01-01T00:00:00Z</ftimeDeleted>
+	<ftimeCreated>2026-11-01T06:40:10Z</ftimeCreated>
+	<dwVersion>1</dwVersion>
+	<ftimeLastOriginatingChange>2026-11-01T06:40:10Z</ftimeLastOriginatingChange>
+	<uuidLastOriginatingDsaInvocationID>5f1c2a3b-1111-4a2b-8c3d-000000000002</uuidLastOriginatingDsaInvocationID>
+	<usnOriginatingChange>861552</usnOriginatingChange>
+	<usnLocalChange>861552</usnLocalChange>
+	<pszLastOriginatingDsaDN>CN=NTDS Settings,CN=DC01,CN=Servers,CN=Hub-Site,CN=Sites,CN=Configuration,DC=lab,DC=local</pszLastOriginatingDsaDN>
+</DS_REPL_VALUE_META_DATA>
+<DS_REPL_VALUE_META_DATA>
+	<pszAttributeName>member</pszAttributeName>
+	<pszObjectDn>CN=John Smith,OU=Admins,DC=lab,DC=local</pszObjectDn>
+	<cbData>0</cbData>
+	<pbData></pbData>
+	<ftimeDeleted>2026-10-05T16:22:31Z</ftimeDeleted>
+	<ftimeCreated>2024-05-02T10:00:00Z</ftimeCreated>
+	<dwVersion>2</dwVersion>
+	<ftimeLastOriginatingChange>2026-10-05T16:22:31Z</ftimeLastOriginatingChange>
+	<uuidLastOriginatingDsaInvocationID>5f1c2a3b-1111-4a2b-8c3d-000000000002</uuidLastOriginatingDsaInvocationID>
+	<usnOriginatingChange>840117</usnOriginatingChange>
+	<usnLocalChange>840117</usnLocalChange>
+	<pszLastOriginatingDsaDN>CN=NTDS Settings,CN=DC01,CN=Servers,CN=Hub-Site,CN=Sites,CN=Configuration,DC=lab,DC=local</pszLastOriginatingDsaDN>
+</DS_REPL_VALUE_META_DATA>
+<DS_REPL_VALUE_META_DATA>
+	<pszAttributeName>member</pszAttributeName>
+	<pszObjectDn>CN=svc-backup,OU=Service Accounts,DC=lab,DC=local</pszObjectDn>
+	<cbData>0</cbData>
+	<pbData></pbData>
+	<ftimeDeleted>1601-01-01T00:00:00Z</ftimeDeleted>
+	<ftimeCreated>2026-11-30T10:15:22Z</ftimeCreated>
+	<dwVersion>1</dwVersion>
+	<ftimeLastOriginatingChange>2026-11-30T10:15:22Z</ftimeLastOriginatingChange>
+	<uuidLastOriginatingDsaInvocationID>5f1c2a3b-1111-4a2b-8c3d-000000000002</uuidLastOriginatingDsaInvocationID>
+	<usnOriginatingChange>884213</usnOriginatingChange>
+	<usnLocalChange>884220</usnLocalChange>
+	<pszLastOriginatingDsaDN>CN=NTDS Settings,CN=DC02,CN=Servers,CN=Branch-Site,CN=Sites,CN=Configuration,DC=lab,DC=local</pszLastOriginatingDsaDN>
+</DS_REPL_VALUE_META_DATA>

@@ -1,0 +1,19 @@
+{
+  "dcName": "dc01.lab.local",
+  "defaultNamingContext": "DC=lab,DC=local",
+  "configurationNamingContext": "CN=Configuration,DC=lab,DC=local",
+  "schemaNamingContext": "CN=Schema,CN=Configuration,DC=lab,DC=local",
+  "forestFunctionality": 10,
+  "domainFunctionality": 10,
+  "domainControllerFunctionality": 10,
+  "schemaObjectVersion": 91,
+  "dsHeuristics": "0000002001000001",
+  "tombstoneLifetime": 180,
+  "deletedObjectLifetime": 180,
+  "optionalFeatures": [
+    { "name": "Recycle Bin Feature", "guid": "766ddcd8-acd0-445e-f3b9-a7f9b6744f2a", "enabled": true },
+    { "name": "Privileged Access Management Feature", "guid": "ec43e873-cce8-4640-b4ab-07ffe4ab5bcd", "enabled": false }
+  ],
+  "ldapAdminLimits": [ "MaxPageSize=1000", "MaxQueryDuration=120", "MaxValRange=1500", "MaxConnIdleTime=900" ],
+  "collectedUtc": "2026-12-02T17:00:00+00:00"
+}

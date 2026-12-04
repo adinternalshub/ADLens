@@ -1,0 +1,23 @@
+{
+    "version": "1.2.0",
+    "description": "Read-only Active Directory risk scan, attribute exposure, replication history and dSHeuristics explorer.",
+    "homepage": "https://github.com/adinternalshub/ADLens",
+    "license": "MIT",
+    "url": [
+        "https://github.com/adinternalshub/ADLens/releases/download/v1.2.0/ADLens.exe",
+        "https://github.com/adinternalshub/ADLens/releases/download/v1.2.0/ADLens.exe.config"
+    ],
+    "hash": [
+        "3143ddf6a082454de08d75c5b593f6151ef13d8041749e7980beb90b883846b1",
+        "4d82a81c87d137aef308d686acd454d5aa1ddf0115132365a8bce6884b437e26"
+    ],
+    "bin": "ADLens.exe",
+    "shortcuts": [ [ "ADLens.exe", "ADInternals Lens" ] ],
+    "checkver": "github",
+    "autoupdate": {
+        "url": [
+            "https://github.com/adinternalshub/ADLens/releases/download/v$version/ADLens.exe",
+            "https://github.com/adinternalshub/ADLens/releases/download/v$version/ADLens.exe.config"
+        ]
+    }
+}

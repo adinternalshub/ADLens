@@ -50,6 +50,7 @@ jobs:
           if (-not (Test-Path 'ci-out\exposure.html')) { throw 'no exposure report produced' }
 
       - name: Upload build artifact
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: ADLens
@@ -57,6 +58,29 @@ jobs:
             bin/ADLens.exe
             bin/ADLens.exe.config
           if-no-files-found: error
+
+      # Code signing through the SignPath Foundation. Runs only after the project is approved and the repository
+      # variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN exist; until then releases stay unsigned.
+      - name: Sign with SignPath (tag builds, when configured)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ADLens' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Use the signed files (tag builds, when configured)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          Copy-Item signed\* bin\ -Force
+          $s = Get-AuthenticodeSignature bin\ADLens.exe
+          $s | Format-List Status, SignerCertificate
+          if ($s.Status -ne 'Valid') { throw "ADLens.exe is not validly signed: $($s.Status)" }
 
       - name: Take the release notes from CHANGELOG.md (tag builds only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -70,6 +94,16 @@ jobs:
           for ($i = $start; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^## \[') { break }; $notes += $lines[$i] }
           $notes += ''
           $notes += 'Download `ADLens.exe` and `ADLens.exe.config` below and keep them in the same folder. Requires .NET Framework 4.5 or later. Runs as a normal user - no elevation, no runas.'
+          $notes += ''
+          $notes += '### SHA-256'
+          $notes += ''
+          $notes += '| File | SHA-256 |'
+          $notes += '|---|---|'
+          foreach ($f in 'bin\ADLens.exe', 'bin\ADLens.exe.config') { $notes += ('| `' + (Split-Path $f -Leaf) + '` | `' + (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + '` |') }
+          $notes += ''
+          $notes += 'Check before you run it: `Get-FileHash .\ADLens.exe -Algorithm SHA256`'
+          $sig = Get-AuthenticodeSignature bin\ADLens.exe
+          if ($sig.Status -eq 'Valid') { $notes += ''; $notes += 'Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).' }
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
 
       - name: Attach the executable to the GitHub Release (tag builds only)
@@ -81,3 +115,20 @@ jobs:
           files: |
             bin/ADLens.exe
             bin/ADLens.exe.config
+
+  # Sends each new release to winget (microsoft/winget-pkgs) as a pull request. Runs only when the secret WINGET_TOKEN
+  # (a classic GitHub token with the public_repo scope) exists, and only after the first version has been accepted.
+  winget:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: Submit the new version to winget
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: ADInternalsHub.ADLens
+          installers-regex: 'ADLens\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

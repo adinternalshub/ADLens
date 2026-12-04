@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/adlens-1-risk-scan.png" alt="Risk Scan" width="900">
+  <img src="docs/images/adlens-tour.gif" alt="A tour of ADInternals Lens: Risk Scan, Attribute Exposure, Replication Time Machine, Switch Explorer, Forest overview and Decoders" width="900">
 </p>
 
 ---
@@ -38,11 +38,60 @@
 
 ## Download
 
-Get `ADLens.exe` and `ADLens.exe.config` from the
-[**Releases**](https://github.com/adinternalshub/ADLens/releases/latest) page. Keep the two files in the same folder
-and double-click the exe. There is nothing to install.
+**PowerShell, one line, no installer** (downloads the latest release into the current folder):
+
+```powershell
+iwr https://github.com/adinternalshub/ADLens/releases/latest/download/ADLens.exe -OutFile ADLens.exe; .\ADLens.exe
+```
+
+**winget** (once Microsoft has reviewed the package):
+
+```powershell
+winget install ADInternalsHub.ADLens
+```
+
+**Scoop:**
+
+```powershell
+scoop install https://raw.githubusercontent.com/adinternalshub/ADLens/main/packaging/scoop/adlens.json
+```
+
+Or download `ADLens.exe` (and the optional `ADLens.exe.config`) from the
+[**Releases**](https://github.com/adinternalshub/ADLens/releases/latest) page and double-click it. There is nothing to install.
+
+**Check what you downloaded.** Every release lists the SHA-256 hash of each file. Compare it before you run the exe on a
+server:
+
+```powershell
+Get-FileHash .\ADLens.exe -Algorithm SHA256
+```
+
+Code signing: ADLens is applying for free code signing from the [SignPath Foundation](https://signpath.org/) (see the
+[code signing policy](CODE_SIGNING_POLICY.md)). Until that is approved, the exe is not signed, so Windows SmartScreen may
+warn on first start. The hashes above, and the open build log on GitHub Actions, show that the file is exactly what the
+public source produced.
 
 Want to build it yourself? See [Build](#build). You don't need Visual Studio or any extra tools.
+
+## How it compares
+
+I use the other tools too. They answer different questions, so here is where ADLens fits:
+
+| | **ADLens** | PingCastle | Purple Knight | BloodHound CE |
+|---|---|---|---|---|
+| Main question | What is risky, who can read what, and who changed what, where and when | How mature is my AD security (score) | Which indicators of exposure and compromise are present (score) | Which attack paths lead to Domain Admin |
+| Source and license | Open source, MIT | Source under Non-Profit OSL 3.0; free for your own organisation, paid licence to audit others | Free, closed source | Open source, Apache 2.0 |
+| Getting it | One exe of about 600 KB, no install | One exe | Download after a sign-up form | Collector plus a server (Docker) |
+| Runs as a normal user, no elevation | Yes, by design | Yes; some checks are more complete with privileged rights | Domain user | Yes (collector) |
+| Replication history per attribute and per group member, with the originating DC | **Yes** (Time Machine, cross-DC compare, Security-log lookup) | No | No | No |
+| Every `dSHeuristics` position decoded, with apply and rollback commands | **Yes** | Checks selected positions | Checks selected positions | No |
+| Sensitive attributes: readable by broad groups **and** populated (values never read) | **Yes**, for every attribute in the schema | Selected checks | Selected checks | Shows read rights on objects as graph edges |
+| Attack-path graph | No | Control paths | No | **Yes** |
+| Entra ID / Okta | No | No (on-premises AD) | **Yes** | Entra ID (AzureHound) |
+
+If you need a graph of attack paths, use BloodHound. If you need a maturity score for management, PingCastle or Purple
+Knight give you one. ADLens is the tool I open when I need to see *why*: the exact ACE, the exact switch, the exact
+change and the DC it came from.
 
 ## Why this tool exists
 

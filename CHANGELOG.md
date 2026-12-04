@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-04
+### Added
+- **Attribute Exposure** (new tab, `ADLens.exe exposure`): for every attribute in the schema, which broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) can read it. Worked out from the real permissions (DACLs) of the domain, every OU and container and the default permissions of new users, computers and groups, including property sets, inherited-object-type scoping and the confidential bit (read property plus control access). Sensitive attributes first: LAPS (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker, TPM, gMSA, `userPassword`/`unixUserPassword`/`msSFU30Password`, credential roaming, `msDS-KeyCredentialLink`, replication metadata. A "you could read" count per sensitive attribute (counted with a presence filter that returns no attributes; values are never read). HTML and JSON output.
+- New Risk Scan checks: sensitive attributes readable by broad groups, custom attributes with secret-like names that are not confidential, broad members of Pre-Windows 2000 Compatible Access, passwords in `description`/`info`, gMSA passwords retrievable by broad groups, *Audit Directory Service Changes* not enabled in the GPOs linked to the Domain Controllers OU (read from SYSVOL).
+- Replication Time Machine: tampering signs - changes stamped in the future, and risky changes that came from a DC that no longer exists (possible DCShadow).
+- Reference guide: new *Attribute exposure* section; how-to guide 10; screenshot of the new tab.
+
 ## [1.0.0] - 2026-12-03
 ### Added
 - First public release under the MIT License.

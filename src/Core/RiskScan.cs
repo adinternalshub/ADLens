@@ -48,6 +48,7 @@ namespace ADLens.Core
         public DomainPolicy Policy { get; set; }
         public ForestSnapshot Forest { get; set; }
         public int MaxPerRule { get; set; }
+        public ExposureData Exposure { get; set; }   // attribute exposure (1.1); null in older snapshots
     }
 
     /// <summary>One LDAP-based check.</summary>
@@ -300,6 +301,7 @@ namespace ADLens.Core
                         "For trusts with other organisations, consider selective authentication.",
                         "netdom trust <your-domain> /domain:" + t.Partner + " /SelectiveAuth:Yes", obj));
             }
+            list.AddRange(ADLens.Core.Exposure.Findings(d.Exposure));
             return list.OrderByDescending(x => x.Risk).ThenByDescending(x => x.Count).ToList();
         }
 

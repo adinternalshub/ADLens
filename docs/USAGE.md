@@ -20,7 +20,7 @@ Start-Process .\ADLens.exe -ArgumentList 'meta','Domain Admins','--all-dcs' -NoN
 ## Command reference
 
 ```text
-ADInternals Lens 1.0.0 - https://adinternalshub.com/
+ADInternals Lens 1.1.0 - https://adinternalshub.com/
 See inside Active Directory, safely. Runs as a normal user (no runas, no elevation). Read-only.
 
   ADLens.exe                 open the window (ADLens.exe /demo: window with sample data)
@@ -52,6 +52,22 @@ REPLICATION TIME MACHINE  (who changed what, where, when)
     --who                ask the originating DC's Security log who did it
     --window 5           minutes around the change for --who (default 2)
     --html report.html   shareable report        --save meta.json / --load a.json,b.json
+
+RISK SCAN  (read-only scan of the whole domain, with recommendations)
+  ADLens.exe scan [--html f.html] [--save f.json]   exit code 4 = at least one HIGH finding
+  ADLens.exe scan --load f.json | --demo            (offline)
+    --limit 10    objects shown per finding        --max 5000   objects collected per check
+    --no-exposure skip the attribute exposure part (faster)
+
+ATTRIBUTE EXPOSURE  (who can read which attribute - every attribute in the schema)
+  ADLens.exe exposure                              sensitive and exposed attributes first
+  ADLens.exe exposure --all                        every attribute of the schema
+  ADLens.exe exposure --attr ms-Mcs-AdmPwd         one attribute: every broad group that can read it, and where
+  ADLens.exe exposure --html exposure.html         also --json, --demo, --load scan.json
+    Run it as a NORMAL user to see what any user can read. Sensitive values are counted, never read.
+
+REFERENCE GUIDE
+  ADLens.exe reference --out REFERENCE.md          every switch, flag and time value explained
 
 COMMON OPTIONS
   --server <dc>      DC to query (default: auto)

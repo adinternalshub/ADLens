@@ -17,6 +17,7 @@ for every command option see [USAGE.md](USAGE.md).
 7. [Analyse an air-gapped or customer forest offline](#7-analyse-an-air-gapped-or-customer-forest-offline)
 8. [Schedule a weekly Risk Scan](#8-schedule-a-weekly-risk-scan)
 9. [Troubleshooting](#9-troubleshooting)
+10. [Find out who can read sensitive attributes (LAPS, BitLocker, gMSA...)](#10-find-out-who-can-read-sensitive-attributes)
 
 ---
 
@@ -140,3 +141,38 @@ support@adinternalshub.com.
 ---
 
 &copy; 2026 Jinish Kunjilikkattil &middot; [ADInternals Hub](https://adinternalshub.com/) &middot; MIT License
+
+## 10. Find out who can read sensitive attributes
+
+**You need:** ADLens 1.1 or later and, ideally, a **normal (non-admin) domain account** - that shows what any user, or an attacker with a phished account, can read.
+
+1. Sign in with the normal account (or use **Account...** in the header) and open **Attribute Exposure**.
+2. Press **Scan attributes**. ADLens reads the schema (every attribute), the permissions of the domain, every OU and container, and the default permissions of new users, computers and groups. A large domain takes a minute.
+3. Read the cards: **Sensitive exposed** should be 0. **Scanned as** tells you whether the account was a normal user or an admin (an admin can read much more, as expected).
+4. The list shows sensitive attributes first. For each one:
+   - **Readable by** - the broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) that can read it.
+   - **You could read** - on how many objects *your* account could read it. ADLens counts; it never requests the values.
+5. Select an attribute. The lower list shows **where** each permission is set (the OU) and what it is (for example *read all properties + control access on 'computer' objects* - the typical result of giving *All extended rights* to a big group). The *Check it yourself* box has the `dsacls` command for that OU.
+6. Fix it in **Active Directory Users and Computers** (View > Advanced Features > OU > Properties > Security > Advanced): remove the entry for the broad group and grant the right only to the help-desk group that needs it. For LAPS use `Set-AdmPwdReadPasswordPermission` / `Set-LapsADReadPasswordPermission`.
+7. Tick **Show every attribute** to see the whole schema, or type in **Find** (for example `Domain Users` or `Personal`).
+
+Command line:
+
+```text
+start /wait ADLens.exe exposure                      sensitive and exposed attributes
+start /wait ADLens.exe exposure --attr ms-Mcs-AdmPwd every broad group that can read LAPS, and where
+start /wait ADLens.exe exposure --all --html C:\Temp\exposure.html
+```
+
+**How to read the result**
+
+| You see | It means | Do |
+|---|---|---|
+| LAPS or BitLocker readable by Domain Users / Authenticated Users | Someone gave *All extended rights* or *Full control* on a computer OU to a broad group | Remove it; grant read only to the help-desk group |
+| `userPassword` readable, with a count above 0 | An application wrote passwords into it, and everyone can read them | Clear the values, reset those passwords |
+| Custom attribute such as `acmeAppPassword`, not confidential | An application stores something secret-looking where everyone can read it | Ask the owner; set the confidential bit (searchFlags 0x80) |
+| Replication metadata readable by Pre-Windows 2000 Compatible Access (INFO) | Normal - by design | Optional hardening: remove Authenticated Users from that group after testing |
+| Risk Scan: *Audit Directory Service Changes is not turned on* | Replication metadata can tell you where and when, but nothing can tell you who | Enable it in a GPO linked to the Domain Controllers OU |
+
+**Limits:** permissions set directly on single objects (not on OUs or containers) are not in the table - the *You could read* count includes them. Deny entries are honoured when they are on the same OU as the grant. The audit check reads GPOs from SYSVOL, not the DCs' local policy (`auditpol /get /subcategory:"Directory Service Changes"` on a DC shows the effective setting).
+

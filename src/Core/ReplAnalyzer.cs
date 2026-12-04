@@ -202,6 +202,20 @@ namespace ADLens.Core.Replication
             if (gone.Count > 0)
                 list.Add(new Insight(Risk.Info, "Some changes came from DCs that no longer exist (" + string.Join(", ", gone) + "). Their Security logs are gone too."));
 
+            // Tampering signs: a change stamped in the future (DC clock moved), or a risky change that came from a DC that no longer
+            // exists (a decommissioned DC, or a rogue DC that pushed changes and removed itself - DCShadow).
+            var future = m.Attributes.Where(a => a.LastOriginatingChange > nowUtc.AddMinutes(10)).Select(a => a.Attribute)
+                          .Concat(m.Values.Where(v => v.LastOriginatingChange > nowUtc.AddMinutes(10)).Select(v => v.Attribute + " value")).Distinct().ToList();
+            if (future.Count > 0)
+                list.Add(new Insight(Risk.High, "Stamped in the future: " + string.Join(", ", future.Take(5)) + ". The originating DC's clock was wrong or was moved - the times of these changes cannot be trusted."));
+            DateTime? born = CreationTime(m);
+            var ghost = Timeline(m).Where(e => e.Risk >= Risk.Medium && e.DsaDn != null && DsaName.Parse(e.DsaDn).IsDeleted &&
+                                               (born == null || Math.Abs((e.When - born.Value).TotalSeconds) > 5)).ToList();
+            if (ghost.Count > 0)
+                list.Add(new Insight(Risk.High, "Risky change(s) came from a DC that no longer exists (" + string.Join(", ", ghost.Select(g => g.Dc).Distinct()) +
+                                               "): " + string.Join("; ", ghost.Take(3).Select(g => g.Attribute + " at " + Text.Utc(g.When))) +
+                                               ". If that DC was not decommissioned after this time, treat it as a rogue-DC (DCShadow) sign."));
+
             int removed = m.Values.Count(v => !v.IsPresent());
             if (removed > 0)
                 list.Add(new Insight(Risk.None, removed + " removed link value(s) are still visible: Linked Value Replication keeps them until tombstone lifetime ends."));

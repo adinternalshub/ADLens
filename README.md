@@ -31,7 +31,7 @@
 
 | Guide | What is in it |
 |---|---|
-| [How-to guides](docs/HOWTO.md) | First run, Risk Scan, who changed a group, cross-DC checks, dSHeuristics, PAW / smart card, offline analysis, scheduled scans, troubleshooting |
+| [How-to guides](docs/HOWTO.md) | First run, Risk Scan, who can read sensitive attributes, who changed a group, cross-DC checks, dSHeuristics, PAW / smart card, offline analysis, scheduled scans, troubleshooting |
 | [Reference guide](docs/REFERENCE.md) | Every dSHeuristics switch, userAccountControl flag, Kerberos encryption type, trust attribute, searchFlags / systemFlags bit and AD time value explained |
 | [Command line](docs/USAGE.md) | Every command and option, examples, exit codes, permissions |
 | [Changelog](CHANGELOG.md) &middot; [Security](SECURITY.md) &middot; [Contributing](CONTRIBUTING.md) | Release history, security policy, how to contribute |
@@ -64,12 +64,21 @@ the native command that proves it.
   - Privileged accounts whose password never expires or that can be delegated.
   - Domain and forest: MachineAccountQuota, account lockout, password length, krbtgt password age, Recycle Bin, tombstone lifetime, functional level, dSHeuristics.
   - Trusts: SID filtering, SID history, TGT delegation, RC4, selective authentication.
+  - Exposure: who can read sensitive attributes (see below), Pre-Windows 2000 Compatible Access members, passwords written in `description`/`info`, gMSA passwords retrievable by broad groups, and whether *Audit Directory Service Changes* is on in the DC GPOs.
   - Every finding comes with **why it matters, a recommendation, a ready-to-review fix command and a link to the [reference guide](docs/REFERENCE.md)**, plus an HTML report.
+- **Attribute Exposure** (new in 1.1) - for **every attribute in the schema**, which broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) can read it:
+  - Worked out from the **real permissions** of the domain, every OU and container and the default permissions of new objects, including property sets and the **confidential** bit (read property *and* control access).
+  - **Sensitive attributes first:** LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker recovery keys, gMSA passwords, TPM owner information, `userPassword`/`unixUserPassword`, credential-roaming keys and replication metadata.
+  - **"You could read" column:** how many objects the scanning account can read each sensitive attribute on - **counted, never read**. Run it as a normal user to see exactly what any user can see.
+  - Flags custom attributes whose names suggest secrets (`...Password`, `...Pin`, `...Token`) but are **not confidential**.
+  - Shows where each broad permission is set, with a `dsacls` command to check it.
+
 - **[Reference guide](docs/REFERENCE.md)** - every dSHeuristics switch, userAccountControl flag, Kerberos encryption type, trust attribute, searchFlags/systemFlags bit and AD time value: what it is, what it changes, the impact, when admins change it, and the recommendation. It is generated from the same knowledge base that the explain panels show.
 - **Replication Time Machine**
   - **Timeline:** every attribute change and every group member added or removed, with the originating DC, version and USNs.
   - **Risk flags:** privileged group membership, ACLs, SPNs, delegation, RBCD, `msDS-KeyCredentialLink` (shadow credentials), `sIDHistory`, logon scripts, `gPLink`...
   - **Insights:** creation time and DC, last change, frequently changed attributes, changes made by DCs that no longer exist.
+  - **Tampering signs** (new in 1.1): changes stamped in the future (a DC clock was moved) and risky changes from a DC that no longer exists (decommissioned, or a rogue DC - DCShadow).
   - **Operations:** changes written by one transaction shown as one row.
   - **Cross-DC comparison:** reads the object from **every DC of its domain** and shows changes that have **not replicated yet**. It also shows **conflicts** (same version, different stamp: a sign of USN rollback or lingering objects).
   - **Who did it:** select any change and ADLens asks the **originating DC's Security log** for the matching events in a short window (5136, 4728/4729, 4732/4733, 4756/4757, 4723/4724, 4738/4742, 5137...). It shows the account that made the change.
@@ -95,10 +104,12 @@ the native command that proves it.
 | <img src="docs/images/adlens-3-switch-explorer.png" alt="Switch Explorer" width="440"> | <img src="docs/images/adlens-4-forest.png" alt="Forest overview" width="440"> |
 | **Decoders** | **About** |
 | <img src="docs/images/adlens-5-decoders.png" alt="Decoders" width="440"> | <img src="docs/images/adlens-6-about.png" alt="About" width="440"> |
+| **Attribute Exposure** (1.1) | |
+| <img src="docs/images/adlens-7-attribute-exposure.png" alt="Attribute Exposure" width="440"> | |
 
-Example reports: [Risk Scan](samples/risk-scan-report.html) &middot; [Replication Time Machine](samples/domain-admins-report.html) &middot; [Forest](samples/forest-report.html).
+Example reports: [Risk Scan](samples/risk-scan-report.html) &middot; [Attribute Exposure](samples/attribute-exposure-report.html) &middot; [Replication Time Machine](samples/domain-admins-report.html) &middot; [Forest](samples/forest-report.html).
 
-The Risk Scan, Switch Explorer, Forest overview and Decoders screenshots come from a lab forest (`mylab.local`); the others use the built-in sample data (`ADLens.exe /demo`).
+The Risk Scan, Switch Explorer, Forest overview and Decoders screenshots come from a lab forest (`mylab.local`); the others (including Attribute Exposure) use the built-in sample data (`ADLens.exe /demo`).
 
 ## Requirements
 
@@ -107,7 +118,8 @@ The Risk Scan, Switch Explorer, Forest overview and Decoders screenshots come fr
 | Operating system | Windows 10 / 11, or Windows Server 2012 R2 and later |
 | Runtime | .NET Framework 4.5 or later (included in all supported Windows versions) |
 | Rights | A normal domain account. **No local administrator rights, no "Run as administrator", no runas.** |
-| Directory data | Any authenticated user can read what ADLens shows (rootDSE, configuration objects, replication metadata of objects you can read). |
+| Directory data | Any authenticated user can read what ADLens shows (rootDSE, configuration objects, the schema, permissions of OUs, replication metadata of objects you can read). |
+| Audit check | Reads the DC GPOs' audit settings from SYSVOL with your own logon (skipped when another account is chosen). |
 | "Who did it" | Read access to the **Security** log of the originating DC (**Event Log Readers**), and the **Remote Event Log Management** firewall rules on the DCs. Event **5136** also needs *Audit Directory Service Changes* and a SACL on the object. |
 
 ## PAW and smart-card logon
@@ -128,10 +140,11 @@ when ADLens runs on a DC itself.
 
 1. Double-click `ADLens.exe` (do **not** use "Run as administrator"). Want to look around first? Run `ADLens.exe /demo`.
 2. **Risk Scan**: press **Scan domain**. Select a finding to see the affected accounts, why it matters, the recommendation and the fix command.
-3. **Replication Time Machine**: type a user, group, `computer$` or DN, tick **Compare all DCs**, and press **Analyze**.
-4. Click a change in the timeline. The panel at the bottom explains it. Press **Who did the selected change?** to search the originating DC's Security log.
-5. Press **Export HTML report...** to share the result.
-6. Look at **Switch Explorer** and **Forest overview** for forest-wide settings, and **Decoders** for any flag value.
+3. **Attribute Exposure**: press **Scan attributes** - ideally as a normal (non-admin) user. Sensitive attributes that broad groups can read are listed first.
+4. **Replication Time Machine**: type a user, group, `computer$` or DN, tick **Compare all DCs**, and press **Analyze**.
+5. Click a change in the timeline. The panel at the bottom explains it. Press **Who did the selected change?** to search the originating DC's Security log.
+6. Press **Export HTML report...** to share the result.
+7. Look at **Switch Explorer** and **Forest overview** for forest-wide settings, and **Decoders** for any flag value.
 
 ## Command line
 
@@ -141,6 +154,7 @@ ADLens.exe /demo                             open the window with sample data
 ADLens.exe meta <user|group|computer$|DN>    replication timeline + insights
      --all-dcs  --who  --attr member  --since 30  --ops  --html f.html  --save f.json  --load a.json,b.json
 ADLens.exe scan [--html f.html] [--save f.json]   (exit code 4 = HIGH findings)
+ADLens.exe exposure [--all] [--attr ms-Mcs-AdmPwd] [--html f.html]   who can read which attribute
 ADLens.exe reference --out REFERENCE.md
 ADLens.exe switch get | explain pos7 | plan pos7 0
 ADLens.exe forest info [--html f.html]
@@ -177,15 +191,15 @@ same script and attaches the exe to each release.
 ```text
 ADLens/
 |- src/              Program, Branding
-|  |- Core/          decoders, dSHeuristics, replication analysis, who-changed, HTML reports, demo data
-|  |- Live/          LDAP session, forest and metadata readers, Security-log reader, credentials
+|  |- Core/          decoders, dSHeuristics, replication analysis, risk scan, attribute exposure, who-changed, HTML reports, demo data
+|  |- Live/          LDAP session, forest, metadata, scan and exposure readers, Security-log reader, credentials
 |  |- Cli/           command-line mode
-|  `- Gui/           Windows Forms window: Time Machine, Switch Explorer, Forest, Decoders, About
+|  `- Gui/           Windows Forms window: Risk Scan, Attribute Exposure, Time Machine, Switch Explorer, Forest, Decoders, About
 |- tests/            self-tests (run by build.cmd)
 |- samples/          sample snapshots and HTML reports
 |- res/              app.ico (drawn by the build from the logo in code)
 |- Properties/       AssemblyInfo.cs
-|- docs/             REFERENCE.md (generated), USAGE.md, images
+|- docs/             REFERENCE.md (generated), HOWTO.md, USAGE.md, images
 |- app.manifest      asInvoker (no elevation), DPI aware
 |- build.cmd         build without Visual Studio
 `- LICENSE           MIT

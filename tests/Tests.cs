@@ -334,6 +334,54 @@ internal static class Tests
             True(!back.Dcs[0].Values.First(v => v.ValueDn.StartsWith("CN=John")).IsPresent(), "deleted flag lost");
         });
 
+        Console.WriteLine("Attribute exposure");
+        var laps = new SchemaAttr { Name = "ms-Mcs-AdmPwd", Guid = "11111111-1111-1111-1111-111111111111", SearchFlags = 0x388 };
+        var phone = new SchemaAttr { Name = "telephoneNumber", Guid = "22222222-2222-2222-2222-222222222222", PropertySet = "77b5b886-944a-11d1-aebd-0000f80367c1", SystemFlags = 0x10 };
+        Test("ACE parsing keeps broad principals only, skips inherited entries", () =>
+        {
+            // AU: read property on Personal Information; Domain Admins: full control; an inherited Everyone entry
+            var sd = new System.Security.AccessControl.RawSecurityDescriptor("D:(OA;;RP;77b5b886-944a-11d1-aebd-0000f80367c1;;AU)(A;;GA;;;BA)(A;ID;RP;;;WD)");
+            var g = Exposure.GrantsFrom(sd, "OU=X", false, new ExposureData());
+            Eq(1, g.Count); Eq("Authenticated Users", g[0].Principal); Eq("rp", g[0].Kind); Eq("77b5b886-944a-11d1-aebd-0000f80367c1", g[0].Target);
+        });
+        Test("property set permission covers its attributes", () =>
+        {
+            var d = new ExposureData(); d.Attributes.Add(phone);
+            d.Grants.Add(new ReadGrant { Where = "OU=X", Principal = "Authenticated Users", Sid = "S-1-5-11", Kind = "rp", Target = phone.PropertySet });
+            Eq(1, Exposure.ReadersOf(d, phone).Count);
+        });
+        Test("confidential attribute needs read property AND control access", () =>
+        {
+            var d = new ExposureData(); d.Attributes.Add(laps);
+            d.Grants.Add(new ReadGrant { Where = "OU=X", Principal = "Pre-Windows 2000 Compatible Access", Sid = "S-1-5-32-554", Kind = "rp" });
+            Eq(0, Exposure.ReadersOf(d, laps).Count);
+            d.Grants.Add(new ReadGrant { Where = "OU=X", Principal = "Pre-Windows 2000 Compatible Access", Sid = "S-1-5-32-554", Kind = "ca" });
+            Eq(1, Exposure.ReadersOf(d, laps).Count);
+        });
+        Test("a deny entry removes the grant", () =>
+        {
+            var d = new ExposureData(); d.Attributes.Add(phone);
+            d.Grants.Add(new ReadGrant { Where = "OU=X", Principal = "Everyone", Sid = "S-1-1-0", Kind = "rp" });
+            d.Grants.Add(new ReadGrant { Where = "OU=X", Principal = "Everyone", Sid = "S-1-1-0", Kind = "rp", Target = phone.Guid, Deny = true });
+            Eq(0, Exposure.ReadersOf(d, phone).Count);
+        });
+        Test("secret-like names: custom acmeAppPassword yes, pwdLastSet no", () => { True(Exposure.LooksSecret("acmeAppPassword"), "acme"); True(!Exposure.LooksSecret("pwdLastSet"), "pwdLastSet"); });
+        Test("demo: LAPS readable by Domain Users is HIGH; Pre-Win2000 and audit findings present", () =>
+        {
+            var f = RiskScan.Evaluate(Demo.Scan());
+            True(f.Any(x => x.RuleId == "exp-ms-Mcs-AdmPwd" && x.Risk == Risk.High), "laps");
+            True(f.Any(x => x.RuleId == "prewin2000" && x.Risk == Risk.Medium), "prewin2000");
+            True(f.Any(x => x.RuleId == "audit-dschanges"), "audit");
+            True(f.Any(x => x.RuleId == "exp-custom-acmeAppPassword"), "custom");
+            True(!f.Any(x => x.RuleId == "exp-msFVE-RecoveryPassword"), "bitlocker should be safe");
+        });
+        Test("Time Machine: a future time stamp is flagged HIGH", () =>
+        {
+            var m = new ObjectMetadata { ObjectDn = "CN=Domain Admins,CN=Users,DC=lab,DC=local" };
+            m.Attributes.Add(new AttrMeta { Attribute = "description", Version = 2, LastOriginatingChange = DateTime.UtcNow.AddDays(3), OriginatingDsaDn = "CN=NTDS Settings,CN=DC01,CN=Servers,CN=S,CN=Sites,CN=Configuration,DC=lab,DC=local" });
+            True(ReplAnalyzer.Insights(m, DateTime.UtcNow).Any(i => i.Risk == Risk.High && i.Text.StartsWith("Stamped in the future")), "future");
+        });
+
         Console.WriteLine();
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed;

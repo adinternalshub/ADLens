@@ -8,8 +8,8 @@ namespace ADLens
         public const string Name = "ADLens";
         public const string Binary = "ADLens.exe";
         public const string Title = "ADInternals Lens";
-        public const string Version = "1.0.0";
-        public const string BuildDate = "2026-12-03";
+        public const string Version = "1.1.0";
+        public const string BuildDate = "2026-12-04";
         public const string Classification = "Open source (MIT License)";
         public const string Author = "Jinish Kunjilikkattil";
         public const string AuthorRole = "Active Directory Engineer & Researcher";
@@ -50,6 +50,7 @@ namespace ADLens
 
         public static readonly string[][] ReleaseNotes = new string[][]
         {
+            new string[] { "1.1.0", "2026-12-04", "Attribute Exposure: for every attribute in the schema, which broad groups (Everyone, Authenticated Users, Domain Users, Pre-Windows 2000 Compatible Access, Anonymous) can read it, judged from the real permissions; sensitive attributes (LAPS, BitLocker, gMSA, userPassword, credential roaming) first; counts what the scanning account could read without reading values. New Risk Scan checks: Pre-Windows 2000 Compatible Access members, passwords in description/info, gMSA retrievers, custom secret-like attributes without the confidential bit, Audit Directory Service Changes in the DC GPOs. Time Machine: tampering signs (future time stamps, risky changes from DCs that no longer exist)." },
             new string[] { "1.0.0", "2026-12-03", "First release: Risk Scan (domain-wide, read-only, with recommendations and fix commands), reference guide for every switch and flag, Replication Time Machine (timeline, operations, cross-DC comparison, who-did-it from the Security log, HTML report, JSON snapshots), Switch Explorer for dSHeuristics with safe change plans, forest overview, flag and time decoders, window and command-line modes in one executable, alternate account without runas." }
         };
     }

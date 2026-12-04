@@ -110,6 +110,29 @@ namespace ADLens.Live
             return list;
         }
 
+        /// <summary>Paged search with extra controls (for example the security-descriptor flags control) and any scope.</summary>
+        public List<SearchResultEntry> SearchPagedWith(string dn, string filter, SearchScope scope, int max, DirectoryControl[] controls, params string[] attributes)
+        {
+            var list = new List<SearchResultEntry>();
+            var req = new SearchRequest(dn, filter, scope, attributes);
+            if (controls != null) foreach (var c in controls) req.Controls.Add(c);
+            var page = new PageResultRequestControl(500);
+            req.Controls.Add(page);
+            try
+            {
+                while (true)
+                {
+                    var resp = (SearchResponse)_conn.SendRequest(req);
+                    foreach (SearchResultEntry e in resp.Entries) { list.Add(e); if (list.Count >= max) return list; }
+                    var prc = resp.Controls.OfType<PageResultResponseControl>().FirstOrDefault();
+                    if (prc == null || prc.Cookie == null || prc.Cookie.Length == 0) break;
+                    page.Cookie = prc.Cookie;
+                }
+            }
+            catch (DirectoryOperationException) { }
+            return list;
+        }
+
         /// <summary>Reads all values with ranged retrieval ("attr;range=0-*"); big groups exceed MaxValRange (1500).</summary>
         public List<string> ReadAllValues(string dn, string attribute)
         {
@@ -294,7 +317,7 @@ namespace ADLens.Live
     /// <summary>Risk Scan collector: runs every rule as a paged LDAP search, then reads policy, krbtgt, trusts and forest facts.</summary>
     public static class ScanReader
     {
-        public static ScanData Read(LdapSession ldap, int maxPerRule, Action<string> progress)
+        public static ScanData Read(LdapSession ldap, int maxPerRule, Action<string> progress, Creds creds = null, bool exposure = true)
         {
             var root = ldap.RootDse("defaultNamingContext", "dnsHostName");
             string nc = LdapSession.Str(root, "defaultNamingContext");
@@ -338,6 +361,7 @@ namespace ADLens.Live
             }
             if (progress != null) progress("Reading forest settings...");
             d.Forest = ForestReader.Read(ldap);
+            if (exposure) d.Exposure = ExposureReader.Read(ldap, creds, progress);
             return d;
         }
     }

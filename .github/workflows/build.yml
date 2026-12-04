@@ -45,6 +45,9 @@ jobs:
           $p = Start-Process 'bin\ADLens.exe' -ArgumentList 'meta','--load','samples\domain-admins-2dcs.json','--html',"$PWD\ci-out\report.html" -PassThru -Wait -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "offline report failed with exit code $($p.ExitCode)" }
           if (-not (Test-Path 'ci-out\report.html')) { throw 'no HTML report produced' }
+          $p = Start-Process 'bin\ADLens.exe' -ArgumentList 'exposure','--demo','--html',"$PWD\ci-out\exposure.html" -PassThru -Wait -NoNewWindow
+          if ($p.ExitCode -ne 4) { throw "exposure demo should report HIGH (exit 4), got $($p.ExitCode)" }
+          if (-not (Test-Path 'ci-out\exposure.html')) { throw 'no exposure report produced' }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

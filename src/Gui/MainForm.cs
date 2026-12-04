@@ -222,6 +222,7 @@ namespace ADLens.Gui
         private readonly ToolStripProgressBar _progress;
         private readonly TabControl _tabs;
         private readonly RiskPage _risk;
+        private readonly ExposurePage _exposure;
         private readonly MetaPage _meta;
         private readonly SwitchPage _switch;
         private readonly ForestPage _forest;
@@ -288,7 +289,9 @@ namespace ADLens.Gui
             // ---- tabs ----
             _tabs = new TabControl { Dock = DockStyle.Fill, Font = Theme.UiBold, Padding = new Point(14, 5) };
             _risk = new RiskPage(this); _meta = new MetaPage(this); _switch = new SwitchPage(this); _forest = new ForestPage(this); _decode = new DecodePage(this);
+            _exposure = new ExposurePage(this);
             AddTab("Risk Scan", _risk);
+            AddTab("Attribute Exposure", _exposure);
             AddTab("Replication Time Machine", _meta);
             AddTab("Switch Explorer (dSHeuristics)", _switch);
             AddTab("Forest overview", _forest);
@@ -364,7 +367,7 @@ namespace ADLens.Gui
         /// <summary>/demo: fill every page with the built-in lab sample.</summary>
         public void LoadDemo()
         {
-            _risk.LoadDemo(); _meta.LoadDemo(); _switch.LoadDemo(); _forest.LoadDemo(); _decode.LoadDemo();
+            _risk.LoadDemo(); _exposure.LoadDemo(); _meta.LoadDemo(); _switch.LoadDemo(); _forest.LoadDemo(); _decode.LoadDemo();
             Text = Branding.Title + " " + Branding.Version + "  (demo data)";
             Status("Demo data from a lab forest. Nothing was read from your network.");
         }
@@ -374,18 +377,19 @@ namespace ADLens.Gui
         {
             Directory.CreateDirectory(folder);
             TopMost = true; Activate();
-            string[] names = { "risk-scan", "time-machine", "switch-explorer", "forest", "decoders", "about" };
+            string[] names = { "1-risk-scan", "7-attribute-exposure", "2-time-machine", "3-switch-explorer", "4-forest", "5-decoders", "6-about" };
             for (int i = 0; i < _tabs.TabCount && i < names.Length; i++)
             {
                 _tabs.SelectedIndex = i;
                 if (i == 0) _risk.SelectFirst();
-                if (i == 1) _meta.SelectFirstRisky();
+                if (i == 1) _exposure.SelectFirst();
+                if (i == 2) _meta.SelectFirstRisky();
                 Application.DoEvents(); Refresh(); System.Threading.Thread.Sleep(200); Application.DoEvents();
                 Rectangle area = Bounds;
                 using (var bmp = new Bitmap(area.Width, area.Height))
                 {
                     using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
-                    bmp.Save(Path.Combine(folder, "adlens-" + (i + 1) + "-" + names[i] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                    bmp.Save(Path.Combine(folder, "adlens-" + names[i] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
                 }
             }
         }

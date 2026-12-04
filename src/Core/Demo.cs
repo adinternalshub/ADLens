@@ -91,7 +91,39 @@ namespace ADLens.Core
                                           KrbtgtPwdLastSet = new DateTime(2023, 3, 10, 9, 15, 0, DateTimeKind.Utc) };
             d.Trusts.Add(new TrustInfo { Partner = "partner.example", Direction = 3, Type = 2, Attributes = 0x0, Dn = "CN=partner.example,CN=System,DC=lab,DC=local" });
             d.Trusts.Add(new TrustInfo { Partner = "contoso.example", Direction = 2, Type = 2, Attributes = 0x8 | 0x40 | 0x80, Dn = "CN=contoso.example,CN=System,DC=lab,DC=local" });
+            d.Exposure = ExposureSample();
             return d;
+        }
+
+        /// <summary>A small, realistic exposure picture: LAPS readable by Domain Users through 'All extended rights' on a computer OU.</summary>
+        public static ExposureData ExposureSample()
+        {
+            var x = new ExposureData { RunAs = "LAB\\jinish", RunAsPrivileged = false, ContainersChecked = 214 };
+            Func<string, string, string, int, int, SchemaAttr> at = (n, g, ps, sf, sys) => new SchemaAttr { Name = n, Guid = g, PropertySet = ps, SearchFlags = sf, SystemFlags = sys };
+            const string Personal = "77b5b886-944a-11d1-aebd-0000f80367c1", General = "59ba2f42-79a2-11d0-9020-00c04fc2d3cf";
+            x.Attributes.AddRange(new[] {
+                at("ms-Mcs-AdmPwd", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0001", null, 0x388, 0), at("ms-Mcs-AdmPwdExpirationTime", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0002", null, 0, 0),
+                at("msLAPS-EncryptedPassword", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0003", null, 0x380, 0x10), at("msFVE-RecoveryPassword", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0004", null, 0x298, 0x10),
+                at("userPassword", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0005", null, 0, 0x10), at("msDS-ReplAttributeMetaData", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0006", null, 0, 0x14),
+                at("msDS-ReplValueMetaData", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0007", null, 0, 0x14), at("description", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0008", null, 0, 0x10),
+                at("telephoneNumber", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a0009", Personal, 0, 0x10), at("displayName", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a000a", General, 0, 0x10),
+                at("acmeAppPassword", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a000b", null, 0, 0), at("acmeBadgeNumber", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a000c", null, 0, 0),
+                at("msDS-KeyCredentialLink", "e2bd4e1c-0f6e-4b5e-8b7a-4b3a6a1a000d", null, 0, 0x10) });
+            const string Root = "DC=lab,DC=local", Ws = "OU=Workstations,OU=Lab,DC=lab,DC=local";
+            foreach (var cls in new[] { "user", "group", "inetOrgPerson" })
+                x.Grants.Add(new ReadGrant { Where = Root, Principal = "Pre-Windows 2000 Compatible Access", Sid = "S-1-5-32-554", Kind = "rp", AppliesTo = cls });
+            foreach (var ps in new[] { General, Personal })
+                x.Grants.Add(new ReadGrant { Where = "default permissions of new 'user' objects", Principal = "Authenticated Users", Sid = "S-1-5-11", Kind = "rp", Target = ps });
+            x.Grants.Add(new ReadGrant { Where = Ws, Principal = "Domain Users", Sid = "S-1-5-21-1-2-3-513", Kind = "rp", AppliesTo = "computer" });
+            x.Grants.Add(new ReadGrant { Where = Ws, Principal = "Domain Users", Sid = "S-1-5-21-1-2-3-513", Kind = "ca", AppliesTo = "computer" });
+            x.Effective.Add(new EffectiveCount { Attribute = "ms-Mcs-AdmPwd", Count = 37 });
+            x.Effective.Add(new EffectiveCount { Attribute = "msFVE-RecoveryPassword", Count = 0 });
+            x.Effective.Add(new EffectiveCount { Attribute = "userPassword", Count = 1 });
+            x.PreWin2000.Add("Authenticated Users");
+            x.PasswordLike.Add(new ScanObject { Name = "scanner", Dn = "CN=scanner,OU=Users,OU=Lab,DC=lab,DC=local", Detail = "description/info matches 'pass' or 'pwd' (text not shown)" });
+            x.Audit = new AuditInfo { Checked = true, DsChanges = false, UserManagement = true, GroupManagement = true, Sources = "{6AC1786C-016F-11D2-945F-00C04FB984F9}",
+                                      Note = "Checked 2 GPO(s) linked to the Domain Controllers OU and the domain." };
+            return x;
         }
 
         private static AttrMeta A(string name, int ver, DateTime t, string dsa, long usn)

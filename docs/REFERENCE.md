@@ -4,7 +4,7 @@
 
 **Every switch, flag and time value that ADLens decodes - what it is, what it changes, its impact, when admins change it, and what we recommend.**
 
-Version 1.0.0 &middot; Jinish Kunjilikkattil &middot; [ADInternals Hub](https://adinternalshub.com/) &middot; [github.com/adinternalshub/ADLens](https://github.com/adinternalshub/ADLens)
+Version 1.1.0 &middot; Jinish Kunjilikkattil &middot; [ADInternals Hub](https://adinternalshub.com/) &middot; [github.com/adinternalshub/ADLens](https://github.com/adinternalshub/ADLens)
 
 > This guide is generated from the same knowledge base that ADLens shows in its explain panels and uses for Risk Scan recommendations (`ADLens.exe reference --out docs\REFERENCE.md`), so the tool and the guide always agree.
 
@@ -32,6 +32,7 @@ Risk levels used by ADLens: **HIGH** - fix soon; **MEDIUM** - plan a fix; **LOW*
 - [systemFlags](#sec-sys)
 - [AD time values](#sec-time)
 - [Replication metadata](#sec-repl)
+- [Attribute exposure](#sec-exp)
 - [Risk Scan checks](#sec-scan)
 
 <a id="sec-dsh"></a>
@@ -1622,6 +1623,91 @@ Every time an attribute is written, the DC that accepts the write (the originati
 | **Read it** | `repadmin /showobjmeta <dc> "<dn>"   or   Get-ADReplicationAttributeMetadata -Object "<dn>" -Server <dc> -ShowAllLinkedValues` |
 | **Change it** | Constructed (read-only). Written by the DC itself with every change; nobody can edit it. |
 
+<a id="sec-exp"></a>
+
+## Attribute exposure - who can read which attribute
+
+Whether an account can read an attribute is decided by the permissions (the DACL) on the object, most of them inherited from the OUs above it and from the default permissions every new object gets from its class (defaultSecurityDescriptor). A permission can name one attribute, a property set (a group of attributes such as Personal Information), or 'all properties'. Most attributes are readable by every user: a new domain gives Authenticated Users read access to the common property sets, and gives Pre-Windows 2000 Compatible Access (which contains Authenticated Users by default) 'read all properties' on users, groups and inetOrgPerson objects. Attributes marked confidential (searchFlags bit 0x80, Windows Server 2003 SP1 and later) are the exception: reading them also needs the control access right on the attribute or 'all extended rights'. LAPS and BitLocker attributes are confidential, so the real risk is someone granting 'all extended rights' or full control on an OU to a broad group. ADLens reads every attribute of the schema and the permissions of the domain, keeps the entries of broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) and works out who can read what. It also counts, without reading the values, on how many objects the scanning account can read each sensitive attribute.
+
+| | |
+|---|---|
+| **Attribute** | every attributeSchema object; nTSecurityDescriptor of the domain, OUs and containers; defaultSecurityDescriptor |
+| **Read it** | `ADLens.exe exposure --all     or     dsacls "OU=Workstations,DC=contoso,DC=com"` |
+| **Change it** | Permissions: Active Directory Users and Computers > Advanced Features > object > Security. Confidential bit: Schema Admins (searchFlags). |
+
+Sensitive attributes ADLens watches (values are never read; ADLens only counts how many it could read):
+
+| Attribute | Area | Risk if broad groups can read it | Why |
+|---|---|---|---|
+| `ms-Mcs-AdmPwd` | LAPS (legacy) | HIGH | Legacy Microsoft LAPS stores each computer's local Administrator password here in clear text. Whoever can read it is local admin on that computer. |
+| `msLAPS-Password` | Windows LAPS | HIGH | Windows LAPS stores the local Administrator password here in clear text when password encryption is off. |
+| `msLAPS-EncryptedPassword` | Windows LAPS | MEDIUM | Encrypted Windows LAPS password. Only the principals in the encryption policy can decrypt it, but readers can collect the encrypted blobs. |
+| `msLAPS-EncryptedDSRMPassword` | Windows LAPS | HIGH | Encrypted DSRM (Directory Services Restore Mode) password of a domain controller. |
+| `msFVE-RecoveryPassword` | BitLocker | HIGH | BitLocker recovery password. Anyone who reads it can unlock the disk of that computer, offline. |
+| `msFVE-KeyPackage` | BitLocker | HIGH | BitLocker key package that can recover data from a damaged disk. |
+| `msTPM-OwnerInformation` | TPM | MEDIUM | TPM owner authorisation (stored by older Windows versions). It allows TPM management and can help attack BitLocker. |
+| `msTPM-InformationForComputer` | TPM | LOW | Link to the TPM owner information object of a computer. |
+| `userPassword` | Passwords | HIGH | In AD DS userPassword is an ordinary attribute (unless dSHeuristics position 9 is set). Applications sometimes store real passwords in it. |
+| `unixUserPassword` | Passwords | HIGH | Password hash written by old Services for UNIX / NIS tools. |
+| `msSFU30Password` | Passwords | HIGH | Password hash written by Services for UNIX 3.0. |
+| `ms-PKI-AccountCredentials` | Credential roaming | MEDIUM | Encrypted private keys and certificates of the user (credential roaming). |
+| `ms-PKI-DPAPIMasterKeys` | Credential roaming | MEDIUM | The user's encrypted DPAPI master keys (credential roaming). |
+| `ms-PKI-RoamingTimeStamp` | Credential roaming | LOW | Time stamps of credential roaming. |
+| `msDS-ManagedPassword` | gMSA | HIGH | The current password of a group managed service account. Only the principals in msDS-GroupMSAMembership can read it. |
+| `msDS-KeyCredentialLink` | Windows Hello / keys | LOW | Public keys used for key trust (Windows Hello for Business). Reading is low risk; WRITE access to it is a takeover path (shadow credentials). |
+| `msDS-ReplAttributeMetaData` | Replication metadata | INFO | When and on which DC every attribute last changed, including password changes (unicodePwd row). Useful for forensics and for attackers' reconnaissance. |
+| `msDS-ReplValueMetaData` | Replication metadata | INFO | Per-value history of linked attributes: who was added to or removed from a group, when and on which DC. |
+
+<a id="exp-sensitive"></a>
+
+### Sensitive attributes readable by broad groups
+
+- **What it is:** An attribute that holds a secret or something close to it: LAPS and BitLocker recovery passwords, gMSA passwords, TPM owner information, passwords written to userPassword/unixUserPassword, encrypted credential-roaming keys.
+- **What it changes:** Whoever can read it gets the secret: local admin on a computer (LAPS), the key to an encrypted disk (BitLocker), a service account logon (gMSA).
+- **Impact:** One wrong permission on an OU - typically 'All extended rights' or full control given to Domain Users or Authenticated Users - exposes every computer below it.
+- **When admins change it:** Help-desk delegation done with the Delegation Wizard or a quick 'full control' to fix a problem; LAPS read rights given to a large group.
+- **Recommendation:** Grant read (and control access for confidential attributes) only to the small group that needs it, on the OUs where it is needed. Review with dsacls or ADLens.exe exposure --attr <name>.
+
+<a id="exp-confidential"></a>
+
+### Custom attributes that may hold secrets (confidential bit)
+
+- **What it is:** searchFlags bit 0x80 (CONFIDENTIAL). On a confidential attribute, read property alone is not enough: the reader also needs control access on the attribute or 'all extended rights'.
+- **What it changes:** Accounts with 'read all properties' (including Pre-Windows 2000 Compatible Access) stop seeing the attribute.
+- **Impact:** The simplest protection for a custom attribute that stores something secret. Base-schema attributes cannot be made confidential.
+- **When admins change it:** When an application adds an attribute for passwords, PINs, keys or tokens.
+- **Recommendation:** Set the bit on custom attributes that hold secrets (Schema Admins, test first) and grant control access only to the application's account.
+
+<a id="exp-prewin2000"></a>
+
+### Pre-Windows 2000 Compatible Access
+
+- **What it is:** Pre-Windows 2000 Compatible Access is a built-in group that has 'read all properties' on users, groups and inetOrgPerson objects (and list rights on the domain). By default it contains Authenticated Users; on old upgraded domains it can also contain Everyone or Anonymous Logon.
+- **What it changes:** Every member can read nearly everything about every user and group, including replication metadata (when each attribute and password last changed, group membership history).
+- **Impact:** With Authenticated Users inside, every account - including a phished user or a compromised workstation - can map the directory. With Anonymous Logon or Everyone, people who never logged on can too (if anonymous LDAP is allowed).
+- **When admins change it:** Domains that once supported Windows NT 4.0 servers or RAS, and some old NAS and RADIUS appliances that query AD anonymously.
+- **Recommendation:** Remove Anonymous Logon and Everyone now. Remove Authenticated Users after testing old applications; give them read access in another way if needed.
+
+<a id="exp-description"></a>
+
+### Passwords in description / info
+
+- **What it is:** description and info (notes) are free-text attributes that every user can read.
+- **What it changes:** Nothing - but people write passwords there ("temp password Welcome1", "svc pwd ...").
+- **Impact:** Any user can read those passwords with a simple LDAP query; attackers search for them first.
+- **When admins change it:** Help desks and scripts that record the initial password of a new account.
+- **Recommendation:** Remove the text and reset the password. Use a password manager or LAPS instead.
+
+<a id="exp-audit"></a>
+
+### Audit Directory Service Changes
+
+- **What it is:** Advanced Audit Policy > DS Access > Audit Directory Service Changes (and Account Management > User / Security Group Management) on the domain controllers.
+- **What it changes:** The originating DC writes event 5136 (attribute changed, with old and new value) and 4720-4767 (user and group changes) with the account that made the change.
+- **Impact:** Replication metadata says where and when; only these events say who. Without them, the 'who did it' question has no answer.
+- **When admins change it:** Usually enabled in the Default Domain Controllers Policy or a security baseline GPO; often missing in older domains.
+- **Recommendation:** Enable them in a GPO linked to the Domain Controllers OU, and add a SACL (Everyone, Write all properties) on the OUs you want 5136 for. Forward the events to a SIEM - attackers clear local logs.
+
 <a id="sec-scan"></a>
 
 ## Risk Scan checks
@@ -1669,10 +1755,16 @@ Checks from the domain policy, the krbtgt account, the trusts and the forest set
 | HIGH | TGT delegation enabled across a trust ([CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION](#trust-cross_organization_enable_tgt_delegation)) |
 | MEDIUM | Trust using RC4 only ([USES_RC4_ENCRYPTION](#trust-uses_rc4_encryption)) |
 | INFO | Outbound trust without selective authentication ([CROSS_ORGANIZATION](#trust-cross_organization)) |
+| HIGH / MEDIUM | Sensitive attribute readable by a broad group ([attribute exposure](#exp-sensitive)) |
+| MEDIUM / LOW | Custom attribute that may hold secrets, not confidential ([confidential bit](#exp-confidential)) |
+| MEDIUM / HIGH | Authenticated Users / Everyone / Anonymous in Pre-Windows 2000 Compatible Access ([details](#exp-prewin2000)) |
+| MEDIUM | description or info that looks like a password ([details](#exp-description)) |
+| HIGH | gMSA password retrievable by a broad group ([details](#exp-sensitive)) |
+| MEDIUM | Audit Directory Service Changes not enabled in the DC GPOs ([details](#exp-audit)) |
 
 ---
 
 Copyright (c) 2026 Jinish Kunjilikkattil. Released under the MIT License. See LICENSE for details.  
 ADInternals Lens by Jinish Kunjilikkattil - https://adinternalshub.com/
 
-*Generated by ADLens.exe 1.0.0. Sources: [MS-ADTS] (dSHeuristics, flag tables), [MS-KILE] (encryption types), Microsoft Learn and KB articles named in each entry.*
+*Generated by ADLens.exe 1.1.0. Sources: [MS-ADTS] (dSHeuristics, flag tables), [MS-KILE] (encryption types), Microsoft Learn and KB articles named in each entry.*

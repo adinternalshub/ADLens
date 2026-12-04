@@ -32,6 +32,7 @@ namespace ADLens.Cli
                     case "meta": return MetaCommand.Run(a, json);
                     case "scan": return ScanCommand.Run(a, json);
                     case "reference": return ScanCommand.Reference(a);
+                    case "exposure": return ScanCommand.Exposure(a, json);
                     default: return Usage("Unknown command '" + cmd + "'.");
                 }
             }
@@ -93,6 +94,14 @@ RISK SCAN  (read-only scan of the whole domain, with recommendations)
   ADLens.exe scan [--html f.html] [--save f.json]   exit code 4 = at least one HIGH finding
   ADLens.exe scan --load f.json | --demo            (offline)
     --limit 10    objects shown per finding        --max 5000   objects collected per check
+    --no-exposure skip the attribute exposure part (faster)
+
+ATTRIBUTE EXPOSURE  (who can read which attribute - every attribute in the schema)
+  ADLens.exe exposure                              sensitive and exposed attributes first
+  ADLens.exe exposure --all                        every attribute of the schema
+  ADLens.exe exposure --attr ms-Mcs-AdmPwd         one attribute: every broad group that can read it, and where
+  ADLens.exe exposure --html exposure.html         also --json, --demo, --load scan.json
+    Run it as a NORMAL user to see what any user can read. Sensitive values are counted, never read.
 
 REFERENCE GUIDE
   ADLens.exe reference --out REFERENCE.md          every switch, flag and time value explained

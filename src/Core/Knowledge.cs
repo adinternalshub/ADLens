@@ -63,7 +63,7 @@ namespace ADLens.Core
 
         static Knowledge()
         {
-            Repl(); Dsh(); Uac(); Enc(); Sf(); Sys(); Trust(); Time();
+            Repl(); Dsh(); Uac(); Enc(); Sf(); Sys(); Trust(); Time(); Exp();
         }
 
         // =============================================================================================== replication
@@ -81,6 +81,48 @@ namespace ADLens.Core
               "Security log of the originating DC.",
               "repadmin /showobjmeta <dc> \"<dn>\"   or   Get-ADReplicationAttributeMetadata -Object \"<dn>\" -Server <dc> -ShowAllLinkedValues",
               "Constructed (read-only). Written by the DC itself with every change; nobody can edit it.");
+        }
+
+        // =============================================================================================== attribute exposure
+        private static void Exp()
+        {
+            I("exp", "Attribute exposure - who can read which attribute", "every attributeSchema object; nTSecurityDescriptor of the domain, OUs and containers; defaultSecurityDescriptor",
+              "Whether an account can read an attribute is decided by the permissions (the DACL) on the object, most of them inherited from the OUs above it and from the " +
+              "default permissions every new object gets from its class (defaultSecurityDescriptor). A permission can name one attribute, a property set (a group of " +
+              "attributes such as Personal Information), or 'all properties'. Most attributes are readable by every user: a new domain gives Authenticated Users read access " +
+              "to the common property sets, and gives Pre-Windows 2000 Compatible Access (which contains Authenticated Users by default) 'read all properties' on users, groups " +
+              "and inetOrgPerson objects. Attributes marked confidential (searchFlags bit 0x80, Windows Server 2003 SP1 and later) are the exception: reading them also needs the " +
+              "control access right on the attribute or 'all extended rights'. LAPS and BitLocker attributes are confidential, so the real risk is someone granting 'all extended " +
+              "rights' or full control on an OU to a broad group. ADLens reads every attribute of the schema and the permissions of the domain, keeps the entries of broad groups " +
+              "(Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) and works out who can read what. It also counts, without " +
+              "reading the values, on how many objects the scanning account can read each sensitive attribute.",
+              "ADLens.exe exposure --all     or     dsacls \"OU=Workstations,DC=contoso,DC=com\"",
+              "Permissions: Active Directory Users and Computers > Advanced Features > object > Security. Confidential bit: Schema Admins (searchFlags).");
+            K("exp.sensitive", "An attribute that holds a secret or something close to it: LAPS and BitLocker recovery passwords, gMSA passwords, TPM owner information, passwords written to userPassword/unixUserPassword, encrypted credential-roaming keys.",
+              "Whoever can read it gets the secret: local admin on a computer (LAPS), the key to an encrypted disk (BitLocker), a service account logon (gMSA).",
+              "One wrong permission on an OU - typically 'All extended rights' or full control given to Domain Users or Authenticated Users - exposes every computer below it.",
+              "Help-desk delegation done with the Delegation Wizard or a quick 'full control' to fix a problem; LAPS read rights given to a large group.",
+              "Grant read (and control access for confidential attributes) only to the small group that needs it, on the OUs where it is needed. Review with dsacls or ADLens.exe exposure --attr <name>.");
+            K("exp.confidential", "searchFlags bit 0x80 (CONFIDENTIAL). On a confidential attribute, read property alone is not enough: the reader also needs control access on the attribute or 'all extended rights'.",
+              "Accounts with 'read all properties' (including Pre-Windows 2000 Compatible Access) stop seeing the attribute.",
+              "The simplest protection for a custom attribute that stores something secret. Base-schema attributes cannot be made confidential.",
+              "When an application adds an attribute for passwords, PINs, keys or tokens.",
+              "Set the bit on custom attributes that hold secrets (Schema Admins, test first) and grant control access only to the application's account.");
+            K("exp.prewin2000", "Pre-Windows 2000 Compatible Access is a built-in group that has 'read all properties' on users, groups and inetOrgPerson objects (and list rights on the domain). By default it contains Authenticated Users; on old upgraded domains it can also contain Everyone or Anonymous Logon.",
+              "Every member can read nearly everything about every user and group, including replication metadata (when each attribute and password last changed, group membership history).",
+              "With Authenticated Users inside, every account - including a phished user or a compromised workstation - can map the directory. With Anonymous Logon or Everyone, people who never logged on can too (if anonymous LDAP is allowed).",
+              "Domains that once supported Windows NT 4.0 servers or RAS, and some old NAS and RADIUS appliances that query AD anonymously.",
+              "Remove Anonymous Logon and Everyone now. Remove Authenticated Users after testing old applications; give them read access in another way if needed.");
+            K("exp.description", "description and info (notes) are free-text attributes that every user can read.",
+              "Nothing - but people write passwords there (\"temp password Welcome1\", \"svc pwd ...\").",
+              "Any user can read those passwords with a simple LDAP query; attackers search for them first.",
+              "Help desks and scripts that record the initial password of a new account.",
+              "Remove the text and reset the password. Use a password manager or LAPS instead.");
+            K("exp.audit", "Advanced Audit Policy > DS Access > Audit Directory Service Changes (and Account Management > User / Security Group Management) on the domain controllers.",
+              "The originating DC writes event 5136 (attribute changed, with old and new value) and 4720-4767 (user and group changes) with the account that made the change.",
+              "Replication metadata says where and when; only these events say who. Without them, the 'who did it' question has no answer.",
+              "Usually enabled in the Default Domain Controllers Policy or a security baseline GPO; often missing in older domains.",
+              "Enable them in a GPO linked to the Domain Controllers OU, and add a SACL (Everyone, Write all properties) on the OUs you want 5136 for. Forward the events to a SIEM - attackers clear local logs.");
         }
 
         // =============================================================================================== dSHeuristics

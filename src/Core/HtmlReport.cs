@@ -237,6 +237,38 @@ pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:aut
             return sb.ToString();
         }
 
+        public static string Exposure(ExposureData d, List<ExposureRow> rows, string version, DateTime generated)
+        {
+            var sb = new StringBuilder();
+            Head(sb, "Attribute exposure", "Run as " + (d.RunAs ?? "?") + (d.RunAsPrivileged == true ? " (an admin account)" : d.RunAsPrivileged == false ? " (a normal account)" : "") +
+                 " - " + d.Attributes.Count + " attributes, " + d.ContainersChecked + " permission lists", version, generated);
+            sb.Append("<div class=\"cards\">");
+            Card(sb, "Attributes in schema", d.Attributes.Count.ToString());
+            Card(sb, "Confidential", d.Attributes.Count(a => a.Confidential).ToString());
+            Card(sb, "Sensitive exposed", rows.Count(r => r.Sensitive != null && r.Risk >= Risk.Medium).ToString());
+            Card(sb, "Custom, may hold secrets", rows.Count(r => r.Sensitive == null && r.Risk >= Risk.Low).ToString());
+            Card(sb, "Pre-Win2000 members", d.PreWin2000.Count.ToString());
+            sb.Append("</div>");
+            foreach (var n in d.Notes) sb.Append("<p class=\"mono\">Note: ").Append(E(n)).Append("</p>");
+            sb.Append("<h2>Attributes</h2><table><tr><th>Risk</th><th>Attribute</th><th>Confidential</th><th>Property set</th><th>Readable by (broad groups)</th><th>You could read</th><th>Verdict</th></tr>");
+            foreach (var r in rows)
+                sb.Append("<tr><td>").Append(Pill(r.Risk)).Append("</td><td class=\"mono\">").Append(E(r.Attr.Name)).Append(r.Attr.Custom ? " <small>(custom)</small>" : "")
+                  .Append("</td><td>").Append(r.Attr.Confidential ? "yes" : "").Append("</td><td>").Append(E(r.PropertySetName)).Append("</td><td>").Append(E(r.ReadableText))
+                  .Append("</td><td>").Append(r.YourCount == null ? "" : r.YourCount.ToString()).Append("</td><td>").Append(E(r.Verdict)).Append("</td></tr>");
+            sb.Append("</table><h2>Where the broad read permissions are</h2><table><tr><th>Group</th><th>Permission</th><th>Set on</th></tr>");
+            foreach (var g in d.Grants.Where(g => !g.Deny).GroupBy(g => g.Principal + "|" + Exposure_Describe(g, d) + "|" + g.Where).Select(x => x.First()).OrderBy(g => g.Principal).Take(2000))
+                sb.Append("<tr><td>").Append(E(g.Principal)).Append("</td><td>").Append(E(Exposure_Describe(g, d))).Append("</td><td class=\"mono\">").Append(E(g.Where)).Append("</td></tr>");
+            sb.Append("</table><h2>How it works</h2><div class=\"explain\">ADLens reads the permissions (DACL only) of the domain, every OU and container and the default permissions of new users, " +
+                      "computers and groups, keeps the entries of broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) " +
+                      "and works out for every attribute whether they can read it. A confidential attribute (searchFlags 0x80) needs read property plus control access. " +
+                      "'You could read' counts the objects on which the scanning account could read the attribute; ADLens never requests the values. Permissions set directly on " +
+                      "single objects (not containers) are not part of the table - the 'you could read' count includes them.</div>");
+            sb.Append("<footer>").Append(Footer()).Append("</footer></main></body></html>");
+            return sb.ToString();
+        }
+
+        private static string Exposure_Describe(ReadGrant g, ExposureData d) { return ADLens.Core.Exposure.Describe(g, d); }
+
         public static string Forest(ForestSnapshot s, List<ForestFact> facts, string version, DateTime generated)
         {
             var sb = new StringBuilder();

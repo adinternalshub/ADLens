@@ -65,7 +65,8 @@ namespace ADLens.Gui
                 "Scans the whole domain with read-only, paged LDAP searches: risky userAccountControl flags (no pre-authentication, password not required, reversible " +
                 "encryption, unconstrained delegation on non-DCs, DES), accounts that allow DES or only RC4, Kerberoastable accounts, delegation and RBCD, sIDHistory, " +
                 "passwords stored in userPassword, unsupported operating systems, stale accounts; then the domain policy (MachineAccountQuota, lockout, password length), " +
-                "the krbtgt password age, the trusts and the forest settings (Recycle Bin, tombstone lifetime, dSHeuristics).\n" +
+                "the krbtgt password age, the trusts and the forest settings (Recycle Bin, tombstone lifetime, dSHeuristics), and attribute exposure (sensitive attributes " +
+                "readable by broad groups, Pre-Windows 2000 Compatible Access, passwords in description, gMSA retrievers, DC audit policy).\n" +
                 "Select a finding to see why it matters, the recommendation and a fix command. ADLens never runs the fix - review it and run it yourself.",
                 "ADLens.exe scan --html scan.html");
         }
@@ -80,7 +81,7 @@ namespace ADLens.Gui
                 var d = await _f.Run("Scanning the domain (read-only)...", () =>
                 {
                     using (var l = new LdapSession(server, creds))
-                        return ScanReader.Read(l, 5000, m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } });
+                        return ScanReader.Read(l, 5000, m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } }, creds);
                 });
                 Show(d);
                 _f.Status("Scan finished: " + _list.Count + " finding(s). Nothing was changed.");

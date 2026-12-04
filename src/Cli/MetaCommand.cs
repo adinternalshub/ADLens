@@ -50,20 +50,9 @@ namespace ADLens.Cli
                     {
                         var list = MetaReader.DomainControllers(ldap, id[0]);
                         if (!json) Ui.Dim("Reading " + id[0] + " from " + list.Count + " DC(s)...");
-                        foreach (var dc in list)
-                        {
-                            try
-                            {
-                                using (var s = new LdapSession(dc, creds)) dcs.Add(MetaReader.Read(s, id[0], id[1]));
-                                if (!json) Ui.Dim("  " + dc + "  ok");
-                            }
-                            catch (Exception ex)
-                            {
-                                if (!(ex is LdapException || ex is DirectoryOperationException || ex is InvalidOperationException)) throw;
-                                notes.Add(new Insight(Risk.Medium, "Could not read " + dc + ": " + ex.Message + " (offline DC or firewall?)"));
-                                if (!json) Ui.Warn(dc + ": " + ex.Message);
-                            }
-                        }
+                        // Parallel: an offline DC fails its 5-second TCP check instead of holding up the rest.
+                        dcs.AddRange(MetaReader.ReadAllDcs(list, id[0], id[1], creds, ScanCommand.Options(a).Threads * 2,
+                                                           json ? (Action<string>)null : (m => Ui.Dim("  " + m)), notes));
                     }
                     else dcs.Add(MetaReader.Read(ldap, id[0], id[1]));
                 }

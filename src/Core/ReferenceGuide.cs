@@ -108,14 +108,15 @@ namespace ADLens.Core
             var xi = Knowledge.Intro("exp");
             sb.Append("<a id=\"sec-exp\"></a>\n\n## ").Append(xi.Title).Append("\n\n");
             IntroBlock(sb, xi);
-            sb.Append("Sensitive attributes ADLens watches (values are never read; ADLens only counts how many it could read):\n\n| Attribute | Area | Risk if broad groups can read it | Why |\n|---|---|---|---|\n");
+            sb.Append("Sensitive attributes ADLens watches (values are never read; ADLens only counts how many objects hold one). The risk below is the rating when the attribute is " +
+                      "**populated and readable by a broad group**; see *How exposure is rated* for the two-stage rating:\n\n| Attribute | Area | Risk if populated and readable by broad groups | Why |\n|---|---|---|---|\n");
             foreach (var x in Exposure.Catalog)
                 sb.Append("| `").Append(x.Name).Append("` | ").Append(x.Category).Append(" | ").Append(x.Risk.ToString().ToUpperInvariant()).Append(" | ").Append(Md(x.Why)).Append(" |\n");
             sb.Append('\n');
-            foreach (var k in new[] { "exp.sensitive", "exp.confidential", "exp.prewin2000", "exp.description", "exp.audit" })
+            foreach (var k in new[] { "exp.rating", "exp.sensitive", "exp.dcsync", "exp.confidential", "exp.prewin2000", "exp.description", "exp.audit" })
             {
                 var e = Knowledge.Get(k);
-                Entry(sb, e, k == "exp.sensitive" ? "Sensitive attributes readable by broad groups" : k == "exp.confidential" ? "Custom attributes that may hold secrets (confidential bit)" :
+                Entry(sb, e, k == "exp.rating" ? "How exposure is rated (condition + validated impact)" : k == "exp.dcsync" ? "Replication rights (DCSync)" : k == "exp.sensitive" ? "Sensitive attributes readable by broad groups" : k == "exp.confidential" ? "Custom attributes that may hold secrets (confidential bit)" :
                              k == "exp.prewin2000" ? "Pre-Windows 2000 Compatible Access" : k == "exp.description" ? "Passwords in description / info" : "Audit Directory Service Changes", null);
             }
 

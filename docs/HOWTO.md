@@ -133,6 +133,8 @@ compare the JSON files week by week.
 | "Who did it" finds no events | Auditing is off, no SACL for 5136, or the log rolled over | Enable *Audit Directory Service Changes* and *Audit Security Group Management*; widen the window; forward logs to a SIEM |
 | A Risk Scan check finds nothing although you expect hits | Your account cannot read that attribute (for example `userPassword`) | Run the scan with an account that has read access |
 | Command output appears after the prompt in `cmd` | `ADLens.exe` is a window application | Use `start /wait ADLens.exe ...` |
+| A scan seems slow or stops at one check in a big forest | One search is expensive on that DC (huge OU tree, unindexed substring search) or the DC is busy | Since 1.2 every search page has a time limit; the check returns what it has and appears under *checks that did not finish*. Point `--server` at a DC in your own site, try `--threads 2`, or give the DC more time with `--timeout 300` |
+| The DC is already loaded and you want to be gentle | Parallel connections add load for the duration of the scan | `--threads 1` runs the old sequential way |
 | Screenshots or fonts look different | Different Windows display scaling | Purely cosmetic; ADLens is DPI-aware |
 
 Still stuck? Open an [issue](https://github.com/adinternalshub/ADLens/issues) (remove real names first) or write to
@@ -151,8 +153,9 @@ support@adinternalshub.com.
 3. Read the cards: **Sensitive exposed** should be 0. **Scanned as** tells you whether the account was a normal user or an admin (an admin can read much more, as expected).
 4. The list shows sensitive attributes first. For each one:
    - **Readable by** - the broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) that can read it.
-   - **You could read** - on how many objects *your* account could read it. ADLens counts; it never requests the values.
-5. Select an attribute. The lower list shows **where** each permission is set (the OU) and what it is (for example *read all properties + control access on 'computer' objects* - the typical result of giving *All extended rights* to a big group). The *Check it yourself* box has the `dsacls` command for that OU.
+   - **Validation** - stage 2. *Populated (n)* means n objects really hold a value that your account could see; *Not populated* means the permission exists but nothing is stored, so it is a hygiene item (LOW), not an exposure; *Manual validation required* means the count could not finish, so check it yourself. ADLens counts with a presence filter; it never requests the values.
+   - A **HIGH** needs both stages: a broad group can read it **and** a value is there.
+5. Select an attribute. The lower list shows **where** each permission is set (the OU), its **scope** (this object only, this object and descendants, descendants only, which object class), whether it is inherited, and what it is (for example *read all properties + control access on 'computer' objects* - the typical result of giving *All extended rights* to a big group). The *Check it yourself* box has the `dsacls` command for that OU.
 6. Fix it in **Active Directory Users and Computers** (View > Advanced Features > OU > Properties > Security > Advanced): remove the entry for the broad group and grant the right only to the help-desk group that needs it. For LAPS use `Set-AdmPwdReadPasswordPermission` / `Set-LapsADReadPasswordPermission`.
 7. Tick **Show every attribute** to see the whole schema, or type in **Find** (for example `Domain Users` or `Personal`).
 

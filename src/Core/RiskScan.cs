@@ -49,6 +49,8 @@ namespace ADLens.Core
         public ForestSnapshot Forest { get; set; }
         public int MaxPerRule { get; set; }
         public ExposureData Exposure { get; set; }   // attribute exposure (1.1); null in older snapshots
+        public List<string> Notes { get; set; }      // checks that did not finish (time limit, busy DC, offline); 1.2+
+        public int Threads { get; set; }             // parallel connections used; 1.2+
     }
 
     /// <summary>One LDAP-based check.</summary>
@@ -302,6 +304,11 @@ namespace ADLens.Core
                         "netdom trust <your-domain> /domain:" + t.Partner + " /SelectiveAuth:Yes", obj));
             }
             list.AddRange(ADLens.Core.Exposure.Findings(d.Exposure));
+            if (d.Notes != null && d.Notes.Count > 0)
+                list.Add(Single("scan-incomplete", "Scan", d.Notes.Count + " check(s) did not finish completely", Risk.Low, null,
+                    "The DC stopped these searches (time limit, busy, or a dropped connection). Their results may be partial, so an empty result here does not prove a clean state.",
+                    "Re-run during quieter hours, point the scan at a DC in your own site, or raise the limit with --timeout (seconds). Use --threads 1 if the DC is already under load.",
+                    null, d.Notes.Select(n => new ScanObject { Name = n.Length > 80 ? n.Substring(0, 80) + "..." : n, Detail = n }).ToList()));
             return list.OrderByDescending(x => x.Risk).ThenByDescending(x => x.Count).ToList();
         }
 

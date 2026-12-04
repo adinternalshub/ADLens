@@ -95,6 +95,8 @@ RISK SCAN  (read-only scan of the whole domain, with recommendations)
   ADLens.exe scan --load f.json | --demo            (offline)
     --limit 10    objects shown per finding        --max 5000   objects collected per check
     --no-exposure skip the attribute exposure part (faster)
+    --threads 4   parallel LDAP connections to the same DC (1-16; default 2-4 by CPU; 1 = old sequential way)
+    --timeout 120 seconds the DC may spend on one search page; slower checks return what they have and are listed as incomplete
 
 ATTRIBUTE EXPOSURE  (who can read which attribute - every attribute in the schema)
   ADLens.exe exposure                              sensitive and exposed attributes first
@@ -102,6 +104,8 @@ ATTRIBUTE EXPOSURE  (who can read which attribute - every attribute in the schem
   ADLens.exe exposure --attr ms-Mcs-AdmPwd         one attribute: every broad group that can read it, and where
   ADLens.exe exposure --html exposure.html         also --json, --demo, --load scan.json
     Run it as a NORMAL user to see what any user can read. Sensitive values are counted, never read.
+    Two stages: permission (can a broad group read it?) and validation (does any object hold a value?). HIGH needs both.
+    --threads and --timeout work here too.
 
 REFERENCE GUIDE
   ADLens.exe reference --out REFERENCE.md          every switch, flag and time value explained

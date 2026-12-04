@@ -80,8 +80,7 @@ namespace ADLens.Gui
             {
                 var d = await _f.Run("Scanning the domain (read-only)...", () =>
                 {
-                    using (var l = new LdapSession(server, creds))
-                        return ScanReader.Read(l, 5000, m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } }, creds);
+                    return ScanReader.Read(server, creds, 5000, m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } }, ScanOptions.Default);
                 });
                 Show(d);
                 _f.Status("Scan finished: " + _list.Count + " finding(s). Nothing was changed.");

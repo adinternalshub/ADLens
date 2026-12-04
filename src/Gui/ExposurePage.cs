@@ -17,8 +17,8 @@ namespace ADLens.Gui
     {
         private readonly MainForm _f;
         private readonly Label[] _cAttrs, _cConf, _cSens, _cCustom, _cPre, _cRun;
-        private readonly ListView _rows = Theme.List("Risk|70", "Attribute|230", "Confidential|85", "Property set|150", "Readable by (broad groups)|260", "You could read|95", "Verdict|420");
-        private readonly ListView _where = Theme.List("Group|220", "Permission|300", "Set on|560");
+        private readonly ListView _rows = Theme.List("Risk|70", "Attribute|230", "Confidential|85", "Property set|150", "Readable by (broad groups)|260", "Validation|150", "Verdict|420");
+        private readonly ListView _where = Theme.List("Group|220", "Permission and scope|420", "Set on|480");
         private readonly CheckBox _all = new CheckBox { Text = "Show every attribute", AutoSize = true, Margin = new Padding(10, 7, 4, 0) };
         private readonly TextBox _filter = new TextBox { Width = 180, Margin = new Padding(6, 5, 4, 0) };
         private ExposureData _data;
@@ -72,8 +72,7 @@ namespace ADLens.Gui
             {
                 var d = await _f.Run("Reading the schema and permissions (read-only)...", () =>
                 {
-                    using (var l = new LdapSession(server, creds))
-                        return ExposureReader.Read(l, creds, m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } });
+                    return ExposureReader.Read(server, creds, ScanOptions.Default, m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } });
                 });
                 Show(d);
                 _f.Status("Exposure scan finished: " + d.Attributes.Count + " attributes, " + d.ContainersChecked + " permission lists. Nothing was changed.");
@@ -111,7 +110,7 @@ namespace ADLens.Gui
             else
                 foreach (var r in CurrentRows().Take(5000))
                     _rows.Items.Add(Theme.Row(r.Risk, r, Theme.RiskText(r.Risk), r.Attr.Name + (r.Attr.Custom ? "  (custom)" : ""), r.Attr.Confidential ? "yes" : "",
-                                              r.PropertySetName ?? "", r.ReadableText, r.YourCount == null ? "" : r.YourCount.ToString(), r.Verdict ?? ""));
+                                              r.PropertySetName ?? "", r.ReadableText, r.Validation == Validation.None ? "" : r.ValidationLabel, r.Verdict ?? ""));
             _rows.EndUpdate();
             Theme.FitColumns(_rows, 200);
         }
@@ -122,16 +121,20 @@ namespace ADLens.Gui
             var r = _rows.SelectedItems[0].Tag as ExposureRow;
             if (r == null) return;
             _where.BeginUpdate(); _where.Items.Clear();
-            foreach (var g in r.ReadableBy) _where.Items.Add(Theme.Row(Risk.None, g, g.Principal, Exposure.Describe(g, _data), g.Where));
+            foreach (var g in r.ReadableBy) _where.Items.Add(Theme.Row(Risk.None, g, g.Principal, Exposure.DescribeFull(g, _data), g.Where));
             if (r.ReadableBy.Count == 0) _where.Items.Add(new ListViewItem(new[] { "", "No broad group can read it (from the permissions ADLens could read).", "" }));
             _where.EndUpdate();
             Theme.FitColumns(_where);
+            string cav = Exposure.CaveatFor(_data, r.Sensitive, r.Validation);
             string body = "Verdict: " + r.Verdict +
+                          (r.Condition != null ? "\nStage 1 (permission): " + r.Condition : "") +
+                          (r.ValidationText != null ? "\nStage 2 (" + r.ValidationLabel + "): " + r.ValidationText : "") +
+                          (cav != null ? "\nWhat this does not prove: " + cav : "") +
                           "\nConfidential: " + (r.Attr.Confidential ? "yes - reading it needs read property AND control access" : "no - 'read all properties' is enough") +
                           (r.PropertySetName != null ? "\nProperty set: " + r.PropertySetName + " (permissions on this set cover the attribute)" : "") +
                           (r.Attr.Constructed ? "\nConstructed: calculated by the DC when asked; it cannot be used in a search filter." : "") +
                           (r.Attr.Custom ? "\nCustom: added to the schema by an application, not part of Microsoft's base schema." : "") +
-                          (r.YourCount != null ? "\nYou could read it on " + r.YourCount + " object(s) as " + _data.RunAs + " (counted; the values were not read)." : "");
+                          (r.YourCount != null ? "\nCounted " + r.YourCount + (r.Capped ? "+" : "") + " object(s) with a value as " + _data.RunAs + " (presence only; the values were not read)." : "");
             if (r.Sensitive != null) body += "\n\nWhy it matters: " + r.Sensitive.Why + "\nRecommendation: " + r.Sensitive.Rec;
             var g0 = r.ReadableBy.FirstOrDefault(g => !g.Where.StartsWith("default"));
             _f.Explain(r.Attr.Name, body, g0 != null ? "dsacls \"" + g0.Where + "\"" : "ADLens.exe exposure --attr " + r.Attr.Name);

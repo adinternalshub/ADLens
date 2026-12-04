@@ -113,6 +113,16 @@ namespace ADLens.Core
               "With Authenticated Users inside, every account - including a phished user or a compromised workstation - can map the directory. With Anonymous Logon or Everyone, people who never logged on can too (if anonymous LDAP is allowed).",
               "Domains that once supported Windows NT 4.0 servers or RAS, and some old NAS and RADIUS appliances that query AD anonymously.",
               "Remove Anonymous Logon and Everyone now. Remove Authenticated Users after testing old applications; give them read access in another way if needed.");
+            K("exp.rating", "How ADLens rates an exposed sensitive attribute, in two stages. Stage 1, the condition: the permissions let a broad group read it. Stage 2, the validated impact: ADLens counts how many objects hold a value the scanning account can see (presence filter, values never requested).",
+              "HIGH needs both: a secret that is populated and readable by a broad group. Readable but empty is LOW (configuration review). Readable but not provable from this account is 'manual validation required' (MEDIUM for a HIGH secret, otherwise LOW).",
+              "Scan as a normal account: then an empty count proves that nothing is disclosed, and a non-zero count proves the leak. An admin account sees every value, so it can only prove 'populated' or 'empty'.",
+              "Every exposure scan; and when a finding needs to be explained to a reviewer.",
+              "Treat 'Populated' findings first, then 'Manual validation required', then the LOW configuration reviews.");
+            K("exp.dcsync", "DCSync: asking a DC to replicate secrets. It needs DS-Replication-Get-Changes {1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} and DS-Replication-Get-Changes-All {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} on the domain head (or all extended rights / full control there).",
+              "The holder can read every password hash, including krbtgt's, from any DC without logging on to it.",
+              "ADLens resolves the replication GUIDs on the domain head explicitly and lists every holder outside the defaults (Domain Controllers, Enterprise DCs, RODCs, Administrators, Domain/Enterprise Admins). GenericRead and other extended rights are never treated as DCSync.",
+              "Directory sync accounts (Entra Connect), some backup and identity products; attackers add it for persistence.",
+              "Keep the list to the documented sync account. Remove anything else after checking its owner.");
             K("exp.description", "description and info (notes) are free-text attributes that every user can read.",
               "Nothing - but people write passwords there (\"temp password Welcome1\", \"svc pwd ...\").",
               "Any user can read those passwords with a simple LDAP query; attackers search for them first.",

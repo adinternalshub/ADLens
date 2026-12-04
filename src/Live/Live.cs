@@ -37,28 +37,125 @@ namespace ADLens.Live
         }
     }
 
+    /// <summary>Tuning for big and complex forests. Defaults are gentle on production DCs.</summary>
+    public sealed class ScanOptions
+    {
+        public ScanOptions() { Threads = AutoThreads; TimeLimitSeconds = 120; PageSize = 1000; CountCap = 10000; }
+        /// <summary>Parallel LDAP connections to the same DC (1-16).</summary>
+        public int Threads { get; set; }
+        /// <summary>Server-side time limit of one search request (each page). A query that needs longer returns what it has and is reported as incomplete.</summary>
+        public int TimeLimitSeconds { get; set; }
+        public int PageSize { get; set; }
+        /// <summary>Population counts stop here ("10000+"): enough to prove an attribute is populated without walking a huge domain.</summary>
+        public int CountCap { get; set; }
+        public static int AutoThreads { get { return Math.Max(2, Math.Min(4, Environment.ProcessorCount)); } }
+        public static ScanOptions Default { get { return new ScanOptions(); } }
+        public ScanOptions Normalised()
+        {
+            Threads = Math.Max(1, Math.Min(16, Threads));
+            TimeLimitSeconds = Math.Max(10, Math.Min(3600, TimeLimitSeconds));
+            PageSize = Math.Max(100, Math.Min(1000, PageSize));
+            CountCap = Math.Max(1, CountCap);
+            return this;
+        }
+    }
+
     /// <summary>
     /// One read-only LDAP connection (Negotiate = Kerberos, then NTLM) with signing and sealing ON, so it also
     /// works against Windows Server 2025 DCs that require encryption for confidential attributes.
     /// Only Search requests are sent: ADLens has no code path that writes to the directory.
+    /// Every search carries a server-side time limit; a slow or overloaded DC returns partial results that are
+    /// recorded in Warnings instead of hanging the scan.
     /// </summary>
     public sealed class LdapSession : IDisposable
     {
         private readonly LdapConnection _conn;
+        private readonly ScanOptions _o;
         public string Server { get; private set; }
+        /// <summary>Partial results and timeouts seen by this session (the scan engine moves them into the report).</summary>
+        public List<string> Warnings { get; private set; }
 
-        public LdapSession(string server, Creds creds)
+        public LdapSession(string server, Creds creds) : this(server, creds, null) { }
+
+        public LdapSession(string server, Creds creds, ScanOptions options)
         {
-            Server = server;
+            Server = server; Warnings = new List<string>();
+            _o = (options ?? new ScanOptions()).Normalised();
+            if (!string.IsNullOrEmpty(server) && !Reachable(server, 389, 5000))
+                throw new InvalidOperationException(server + " did not answer on TCP 389 within 5 seconds (offline DC, DNS or firewall?).");
             var id = new LdapDirectoryIdentifier(server, 389, false, false);   // null server = DC Locator picks one
             _conn = creds == null ? new LdapConnection(id) : new LdapConnection(id, creds.ToNetwork());
             _conn.AuthType = AuthType.Negotiate;
-            _conn.Timeout = TimeSpan.FromSeconds(60);
+            _conn.Timeout = TimeSpan.FromSeconds(_o.TimeLimitSeconds + 30);   // client side: a little longer than the server-side limit
             _conn.SessionOptions.ProtocolVersion = 3;
             _conn.SessionOptions.Signing = true;
             _conn.SessionOptions.Sealing = true;
             _conn.SessionOptions.ReferralChasing = ReferralChasingOptions.None;
             _conn.Bind();
+        }
+
+        /// <summary>Quick TCP check so an offline DC costs seconds, not a long LDAP timeout.</summary>
+        public static bool Reachable(string host, int port, int ms)
+        {
+            try
+            {
+                using (var c = new System.Net.Sockets.TcpClient())
+                {
+                    var ar = c.BeginConnect(host, port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(ms)) return false;
+                    c.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        private SearchRequest Req(string dn, string filter, SearchScope scope, string[] attributes)
+        {
+            var r = new SearchRequest(dn, filter, scope, attributes);
+            r.TimeLimit = TimeSpan.FromSeconds(_o.TimeLimitSeconds);
+            return r;
+        }
+
+        private void Warn(string what, Exception ex)
+        {
+            var de = ex as DirectoryOperationException;
+            string why = de != null && de.Response != null ? de.Response.ResultCode.ToString() : ex.GetType().Name + ": " + ex.Message;
+            lock (Warnings) Warnings.Add(what + " - " + why);
+        }
+
+        /// <summary>The paged-search loop shared by every multi-entry search. Returns false when the search stopped early (time limit, error).</summary>
+        private bool Paged(SearchRequest req, Action<SearchResultEntry> each, int max, string what)
+        {
+            var page = new PageResultRequestControl(_o.PageSize);
+            req.Controls.Add(page);
+            int n = 0, retries = 0;
+            while (true)
+            {
+                SearchResponse resp;
+                try { resp = (SearchResponse)_conn.SendRequest(req); }
+                catch (DirectoryOperationException ex)
+                {
+                    var partial = ex.Response as SearchResponse;
+                    var rc = ex.Response != null ? ex.Response.ResultCode : ResultCode.Other;
+                    if (partial != null) foreach (SearchResultEntry e in partial.Entries) { if (n++ >= max) break; each(e); }
+                    if ((rc == ResultCode.Busy || rc == ResultCode.Unavailable) && retries++ < 2) { System.Threading.Thread.Sleep(2000); continue; }
+                    // NoSuchObject / no access / unknown attribute are normal "nothing here" answers; time and size limits are not.
+                    if (rc == ResultCode.TimeLimitExceeded || rc == ResultCode.SizeLimitExceeded || rc == ResultCode.AdminLimitExceeded || rc == ResultCode.Busy || rc == ResultCode.Unavailable)
+                    { Warn(what, ex); return false; }
+                    return true;
+                }
+                catch (LdapException ex)
+                {
+                    if (retries++ < 1) { System.Threading.Thread.Sleep(1000); continue; }
+                    Warn(what, ex); return false;
+                }
+                foreach (SearchResultEntry e in resp.Entries) { each(e); if (++n >= max) return true; }
+                var prc = resp.Controls.OfType<PageResultResponseControl>().FirstOrDefault();
+                if (prc == null || prc.Cookie == null || prc.Cookie.Length == 0) return true;
+                page.Cookie = prc.Cookie;
+                retries = 0;
+            }
         }
 
         public SearchResultEntry RootDse(params string[] attributes)
@@ -72,7 +169,7 @@ namespace ADLens.Live
         {
             try
             {
-                var r = (SearchResponse)_conn.SendRequest(new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes));
+                var r = (SearchResponse)_conn.SendRequest(Req(dn, "(objectClass=*)", SearchScope.Base, attributes));
                 return r.Entries.Count > 0 ? r.Entries[0] : null;
             }
             catch (DirectoryOperationException) { return null; }   // missing object or no access: treat as "not set"
@@ -80,33 +177,16 @@ namespace ADLens.Live
 
         public List<SearchResultEntry> Search(string dn, string filter, SearchScope scope, params string[] attributes)
         {
-            try
-            {
-                var r = (SearchResponse)_conn.SendRequest(new SearchRequest(dn, filter, scope, attributes));
-                return r.Entries.Cast<SearchResultEntry>().ToList();
-            }
-            catch (DirectoryOperationException) { return new List<SearchResultEntry>(); }
+            var list = new List<SearchResultEntry>();
+            Paged(Req(dn, filter, scope, attributes), list.Add, int.MaxValue, filter + " under " + dn);
+            return list;
         }
 
-        /// <summary>Subtree search with the paged-results control (500 per page) so domains of any size work. Stops at max entries.</summary>
+        /// <summary>Subtree search with the paged-results control so domains of any size work. Stops at max entries.</summary>
         public List<SearchResultEntry> SearchPaged(string dn, string filter, int max, params string[] attributes)
         {
             var list = new List<SearchResultEntry>();
-            var req = new SearchRequest(dn, filter, SearchScope.Subtree, attributes);
-            var page = new PageResultRequestControl(500);
-            req.Controls.Add(page);
-            try
-            {
-                while (true)
-                {
-                    var resp = (SearchResponse)_conn.SendRequest(req);
-                    foreach (SearchResultEntry e in resp.Entries) { list.Add(e); if (list.Count >= max) return list; }
-                    var prc = resp.Controls.OfType<PageResultResponseControl>().FirstOrDefault();
-                    if (prc == null || prc.Cookie == null || prc.Cookie.Length == 0) break;
-                    page.Cookie = prc.Cookie;
-                }
-            }
-            catch (DirectoryOperationException) { }   // no access or attribute unknown on this schema: report what we have
+            Paged(Req(dn, filter, SearchScope.Subtree, attributes), list.Add, max, filter);
             return list;
         }
 
@@ -114,23 +194,20 @@ namespace ADLens.Live
         public List<SearchResultEntry> SearchPagedWith(string dn, string filter, SearchScope scope, int max, DirectoryControl[] controls, params string[] attributes)
         {
             var list = new List<SearchResultEntry>();
-            var req = new SearchRequest(dn, filter, scope, attributes);
+            var req = Req(dn, filter, scope, attributes);
             if (controls != null) foreach (var c in controls) req.Controls.Add(c);
-            var page = new PageResultRequestControl(500);
-            req.Controls.Add(page);
-            try
-            {
-                while (true)
-                {
-                    var resp = (SearchResponse)_conn.SendRequest(req);
-                    foreach (SearchResultEntry e in resp.Entries) { list.Add(e); if (list.Count >= max) return list; }
-                    var prc = resp.Controls.OfType<PageResultResponseControl>().FirstOrDefault();
-                    if (prc == null || prc.Cookie == null || prc.Cookie.Length == 0) break;
-                    page.Cookie = prc.Cookie;
-                }
-            }
-            catch (DirectoryOperationException) { }
+            Paged(req, list.Add, max, filter);
             return list;
+        }
+
+        /// <summary>Counts matching objects without keeping them and without asking for any attribute ("1.1").
+        /// complete=false when the time limit or an error stopped the count; capped=true when it stopped at cap.</summary>
+        public int Count(string dn, string filter, int cap, out bool capped, out bool complete)
+        {
+            int n = 0;
+            complete = Paged(Req(dn, filter, SearchScope.Subtree, new[] { "1.1" }), e => n++, cap, "count " + filter);
+            capped = n >= cap;
+            return n;
         }
 
         /// <summary>Reads all values with ranged retrieval ("attr;range=0-*"); big groups exceed MaxValRange (1500).</summary>
@@ -285,15 +362,55 @@ namespace ADLens.Live
             string config = LdapSession.Str(root, "configurationNamingContext");
             string domainNc = DomainOf(objectDn) ?? LdapSession.Str(root, "defaultNamingContext");
             var list = new List<string>();
+            // Two searches in total (server objects, then NTDS Settings) instead of one read per DC: fast in forests with hundreds of DCs.
+            var hosts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var srv in ldap.Search("CN=Sites," + config, "(objectClass=server)", SearchScope.Subtree, "dNSHostName"))
+            {
+                string h = LdapSession.Str(srv, "dNSHostName");
+                if (h != null) hosts[srv.DistinguishedName] = h;
+            }
             foreach (var dsa in ldap.Search("CN=Sites," + config, "(objectClass=nTDSDSA)", SearchScope.Subtree, "msDS-hasDomainNCs", "hasMasterNCs"))
             {
                 var ncs = LdapSession.Strs(dsa, "msDS-hasDomainNCs").Concat(LdapSession.Strs(dsa, "hasMasterNCs"));
                 if (!ncs.Any(n => Text.Same(n, domainNc))) continue;
                 string serverDn = dsa.DistinguishedName.Substring(dsa.DistinguishedName.IndexOf(',') + 1);
-                string host = LdapSession.Str(ldap.Base(serverDn, "dNSHostName"), "dNSHostName");
-                if (host != null) list.Add(host);
+                string host;
+                if (hosts.TryGetValue(serverDn, out host)) list.Add(host);
             }
             return list.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+        }
+
+        /// <summary>Reads one object's metadata from many DCs in parallel. Offline DCs fail fast (TCP check) and become notes.</summary>
+        public static List<ObjectMetadata> ReadAllDcs(IList<string> dcs, string dn, string sam, Creds creds, int threads, Action<string> progress, List<Insight> notes)
+        {
+            var results = new System.Collections.Concurrent.ConcurrentBag<ObjectMetadata>();
+            var errors = new System.Collections.Concurrent.ConcurrentBag<Insight>();
+            var queue = new System.Collections.Concurrent.ConcurrentQueue<string>(dcs);
+            var workers = new List<System.Threading.Thread>();
+            for (int i = 0; i < Math.Max(1, Math.Min(Math.Max(1, threads), dcs.Count)); i++)
+            {
+                var th = new System.Threading.Thread(() =>
+                {
+                    string dc;
+                    while (queue.TryDequeue(out dc))
+                    {
+                        try
+                        {
+                            using (var s = new LdapSession(dc, creds)) results.Add(Read(s, dn, sam));
+                            if (progress != null) progress(dc + "  ok");
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add(new Insight(Risk.Medium, "Could not read " + dc + ": " + ex.Message + " (offline DC or firewall?)"));
+                            if (progress != null) progress(dc + "  " + ex.Message);
+                        }
+                    }
+                }) { IsBackground = true };
+                workers.Add(th); th.Start();
+            }
+            foreach (var th in workers) th.Join();
+            if (notes != null) notes.AddRange(errors.OrderBy(x => x.Text));
+            return results.OrderBy(m => m.Server, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>The DNS name of the DC behind an NTDS Settings DN (Kerberos needs a name with an SPN - Protected Users cannot fall back to NTLM).</summary>
@@ -314,55 +431,73 @@ namespace ADLens.Live
         }
     }
 
-    /// <summary>Risk Scan collector: runs every rule as a paged LDAP search, then reads policy, krbtgt, trusts and forest facts.</summary>
+    /// <summary>Risk Scan collector: every rule is a paged LDAP search; the rules, the policy/trust reads, the forest read and the
+    /// attribute exposure checks run in parallel on a few connections to the same DC.</summary>
     public static class ScanReader
     {
-        public static ScanData Read(LdapSession ldap, int maxPerRule, Action<string> progress, Creds creds = null, bool exposure = true)
+        public static ScanData Read(string server, Creds creds, int maxPerRule, Action<string> progress, ScanOptions options = null, bool exposure = true)
         {
-            var root = ldap.RootDse("defaultNamingContext", "dnsHostName");
-            string nc = LdapSession.Str(root, "defaultNamingContext");
-            var d = new ScanData { Tool = ADLens.Branding.Title + " " + ADLens.Branding.Version, Domain = nc, Dc = LdapSession.Str(root, "dnsHostName"),
-                                   ScannedBy = Environment.UserDomainName + "\\" + Environment.UserName, MaxPerRule = maxPerRule, CollectedUtc = DateTime.UtcNow };
-            foreach (var rule in RiskScan.LdapRules)
+            using (var ps = new ParallelScanner(server, creds, options, progress))
             {
-                if (progress != null) progress("Checking: " + rule.Title + "...");
-                var attrs = rule.DetailAttribute == null ? new[] { "sAMAccountName", "cn" } : new[] { "sAMAccountName", "cn", rule.DetailAttribute };
-                var hits = new List<ScanObject>();
-                foreach (var e in ldap.SearchPaged(nc, RiskScan.ResolveFilter(rule.Filter, d.CollectedUtc), maxPerRule, attrs))
+                var root = ps.Primary.RootDse("defaultNamingContext", "dnsHostName");
+                string nc = LdapSession.Str(root, "defaultNamingContext");
+                var d = new ScanData { Tool = ADLens.Branding.Title + " " + ADLens.Branding.Version, Domain = nc, Dc = LdapSession.Str(root, "dnsHostName") ?? ps.Pinned,
+                                       ScannedBy = creds == null ? Environment.UserDomainName + "\\" + Environment.UserName : creds.Display,
+                                       MaxPerRule = maxPerRule, CollectedUtc = DateTime.UtcNow, Threads = ps.Threads };
+                var tasks = new List<ScanTask>();
+                foreach (var r in RiskScan.LdapRules)
                 {
-                    string detail = null;
-                    if (rule.DetailAttribute != null)
+                    var rule = r;
+                    tasks.Add(new ScanTask(rule.Title, ldap =>
                     {
-                        var vals = LdapSession.Strs(e, rule.DetailAttribute);
-                        detail = rule.DetailAttribute.IndexOf("Timestamp", StringComparison.OrdinalIgnoreCase) >= 0 || rule.DetailAttribute == "pwdLastSet"
-                            ? string.Join(", ", vals.Select(v => { long ft; return long.TryParse(v, out ft) && ft > 0 ? ADLens.Core.Text.Utc(DateTime.FromFileTimeUtc(ft)) : v; }))
-                            : string.Join("; ", vals.Take(5)) + (vals.Length > 5 ? " (+" + (vals.Length - 5) + " more)" : "");
-                    }
-                    hits.Add(new ScanObject { Name = LdapSession.Str(e, "sAMAccountName") ?? LdapSession.Str(e, "cn") ?? e.DistinguishedName, Dn = e.DistinguishedName, Detail = detail });
+                        var attrs = rule.DetailAttribute == null ? new[] { "sAMAccountName", "cn" } : new[] { "sAMAccountName", "cn", rule.DetailAttribute };
+                        var hits = new List<ScanObject>();
+                        foreach (var e in ldap.SearchPaged(nc, RiskScan.ResolveFilter(rule.Filter, d.CollectedUtc), maxPerRule, attrs))
+                        {
+                            string detail = null;
+                            if (rule.DetailAttribute != null)
+                            {
+                                var vals = LdapSession.Strs(e, rule.DetailAttribute);
+                                detail = rule.DetailAttribute.IndexOf("Timestamp", StringComparison.OrdinalIgnoreCase) >= 0 || rule.DetailAttribute == "pwdLastSet"
+                                    ? string.Join(", ", vals.Select(v => { long ft; return long.TryParse(v, out ft) && ft > 0 ? ADLens.Core.Text.Utc(DateTime.FromFileTimeUtc(ft)) : v; }))
+                                    : string.Join("; ", vals.Take(5)) + (vals.Length > 5 ? " (+" + (vals.Length - 5) + " more)" : "");
+                            }
+                            hits.Add(new ScanObject { Name = LdapSession.Str(e, "sAMAccountName") ?? LdapSession.Str(e, "cn") ?? e.DistinguishedName, Dn = e.DistinguishedName, Detail = detail });
+                        }
+                        lock (d.Hits) d.Hits[rule.Id] = hits;
+                    }));
                 }
-                d.Hits[rule.Id] = hits;
-            }
+                tasks.Add(new ScanTask("Domain policy and krbtgt", ldap =>
+                {
+                    var dom = ldap.Base(nc, "ms-DS-MachineAccountQuota", "minPwdLength", "lockoutThreshold", "pwdHistoryLength", "maxPwdAge");
+                    d.Policy.MachineAccountQuota = LdapSession.Int(dom, "ms-DS-MachineAccountQuota");
+                    d.Policy.MinPwdLength = LdapSession.Int(dom, "minPwdLength");
+                    d.Policy.LockoutThreshold = LdapSession.Int(dom, "lockoutThreshold");
+                    d.Policy.PwdHistoryLength = LdapSession.Int(dom, "pwdHistoryLength");
+                    long mpa; if (long.TryParse(LdapSession.Str(dom, "maxPwdAge"), out mpa)) d.Policy.MaxPwdAge = mpa;
+                    var krb = ldap.SearchPaged(nc, "(&(objectCategory=person)(sAMAccountName=krbtgt))", 1, "pwdLastSet").FirstOrDefault();
+                    long ft2; if (krb != null && long.TryParse(LdapSession.Str(krb, "pwdLastSet"), out ft2) && ft2 > 0) d.Policy.KrbtgtPwdLastSet = DateTime.FromFileTimeUtc(ft2);
+                }));
+                tasks.Add(new ScanTask("Trusts", ldap =>
+                {
+                    var list = new List<TrustInfo>();
+                    foreach (var t in ldap.Search("CN=System," + nc, "(objectClass=trustedDomain)", SearchScope.OneLevel, "trustPartner", "trustDirection", "trustType", "trustAttributes"))
+                    {
+                        long ta; long.TryParse(LdapSession.Str(t, "trustAttributes"), out ta);
+                        list.Add(new TrustInfo { Partner = LdapSession.Str(t, "trustPartner") ?? t.DistinguishedName, Dn = t.DistinguishedName,
+                                                 Direction = LdapSession.Int(t, "trustDirection") ?? 0, Type = LdapSession.Int(t, "trustType") ?? 0, Attributes = ta & 0xFFFFFFFFL });
+                    }
+                    lock (d.Trusts) d.Trusts.AddRange(list);
+                }));
+                tasks.Add(new ScanTask("Forest settings", ldap => { d.Forest = ForestReader.Read(ldap); }));
 
-            if (progress != null) progress("Reading the domain policy, krbtgt and trusts...");
-            var dom = ldap.Base(nc, "ms-DS-MachineAccountQuota", "minPwdLength", "lockoutThreshold", "pwdHistoryLength", "maxPwdAge");
-            d.Policy.MachineAccountQuota = LdapSession.Int(dom, "ms-DS-MachineAccountQuota");
-            d.Policy.MinPwdLength = LdapSession.Int(dom, "minPwdLength");
-            d.Policy.LockoutThreshold = LdapSession.Int(dom, "lockoutThreshold");
-            d.Policy.PwdHistoryLength = LdapSession.Int(dom, "pwdHistoryLength");
-            long mpa; if (long.TryParse(LdapSession.Str(dom, "maxPwdAge"), out mpa)) d.Policy.MaxPwdAge = mpa;
-            var krb = ldap.SearchPaged(nc, "(&(objectCategory=person)(sAMAccountName=krbtgt))", 1, "pwdLastSet").FirstOrDefault();
-            long ft2; if (krb != null && long.TryParse(LdapSession.Str(krb, "pwdLastSet"), out ft2) && ft2 > 0) d.Policy.KrbtgtPwdLastSet = DateTime.FromFileTimeUtc(ft2);
-
-            foreach (var t in ldap.Search("CN=System," + nc, "(objectClass=trustedDomain)", SearchScope.OneLevel, "trustPartner", "trustDirection", "trustType", "trustAttributes"))
-            {
-                long ta; long.TryParse(LdapSession.Str(t, "trustAttributes"), out ta);
-                d.Trusts.Add(new TrustInfo { Partner = LdapSession.Str(t, "trustPartner") ?? t.DistinguishedName, Dn = t.DistinguishedName,
-                                             Direction = LdapSession.Int(t, "trustDirection") ?? 0, Type = LdapSession.Int(t, "trustType") ?? 0, Attributes = ta & 0xFFFFFFFFL });
+                ExposureJob job = null;
+                if (exposure) { job = new ExposureJob(ps, creds, progress); tasks.AddRange(job.Phase1()); }
+                ps.Run(tasks, "Risk Scan");
+                if (job != null) d.Exposure = job.Finish();
+                d.Notes = ps.Notes;
+                return d;
             }
-            if (progress != null) progress("Reading forest settings...");
-            d.Forest = ForestReader.Read(ldap);
-            if (exposure) d.Exposure = ExposureReader.Read(ldap, creds, progress);
-            return d;
         }
     }
 }

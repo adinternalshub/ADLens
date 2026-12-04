@@ -20,8 +20,7 @@ namespace ADLens.Cli
             {
                 int max = a.Int("max", 5000);
                 var creds = CliCreds.FromArgs(a);
-                using (var ldap = new LdapSession(a.Get("server"), creds))
-                    d = ScanReader.Read(ldap, max, json ? (Action<string>)null : (m => Ui.Dim("  " + m)), creds, !a.Has("no-exposure"));
+                d = ScanReader.Read(a.Get("server"), creds, max, json ? (Action<string>)null : (m => Ui.Dim("  " + m)), Options(a), !a.Has("no-exposure"));
             }
             if (a.Get("save") != null) { File.WriteAllText(a.Get("save"), Ui.ToSnapshot(d)); if (!json) Ui.Dim("Scan saved to " + a.Get("save")); }
 
@@ -31,10 +30,10 @@ namespace ADLens.Cli
                 File.WriteAllText(a.Get("html"), HtmlReport.Scan(d, findings, Branding.Version, DateTime.UtcNow));
                 if (!json) Ui.Good("HTML report written to " + Path.GetFullPath(a.Get("html")));
             }
-            if (json) { Ui.WriteJson(new { d.Domain, d.Dc, d.ScannedBy, d.CollectedUtc, Findings = findings }); return findings.Any(f => f.Risk == Risk.High) ? 4 : 0; }
+            if (json) { Ui.WriteJson(new { d.Domain, d.Dc, d.ScannedBy, d.CollectedUtc, d.Threads, Incomplete = d.Notes, Findings = findings }); return findings.Any(f => f.Risk == Risk.High) ? 4 : 0; }
 
             int show = a.Int("limit", 10);
-            Ui.Title("Risk Scan: " + d.Domain + "  (" + d.Dc + ", " + Text.Utc(d.CollectedUtc) + ")");
+            Ui.Title("Risk Scan: " + d.Domain + "  (" + d.Dc + ", " + Text.Utc(d.CollectedUtc) + (d.Threads > 0 ? ", " + d.Threads + " connection(s)" : "") + ")");
             Ui.KeyValue("Findings", findings.Count(f => f.Risk == Risk.High) + " high, " + findings.Count(f => f.Risk == Risk.Medium) + " medium, " +
                                     findings.Count(f => f.Risk == Risk.Low) + " low, " + findings.Count(f => f.Risk == Risk.Info) + " info");
             foreach (var f in findings)
@@ -58,6 +57,15 @@ namespace ADLens.Cli
             return findings.Any(f => f.Risk == Risk.High) ? 4 : 0;
         }
 
+        /// <summary>--threads N (1-16, default 2-4 by CPU) and --timeout SEC (server time limit per search, default 120).</summary>
+        public static ScanOptions Options(Args a)
+        {
+            var o = new ScanOptions();
+            if (a.Get("threads") != null) o.Threads = a.Int("threads", o.Threads);
+            if (a.Get("timeout") != null) o.TimeLimitSeconds = Math.Max(10, a.Int("timeout", o.TimeLimitSeconds));
+            return o.Normalised();
+        }
+
         /// <summary>"exposure": which broad groups can read each attribute; sensitive attributes first.</summary>
         public static int Exposure(Args a, bool json)
         {
@@ -67,8 +75,7 @@ namespace ADLens.Cli
             else
             {
                 var creds = CliCreds.FromArgs(a);
-                using (var ldap = new LdapSession(a.Get("server"), creds))
-                    d = ExposureReader.Read(ldap, creds, json ? (Action<string>)null : (m => Ui.Dim("  " + m)));
+                d = ExposureReader.Read(a.Get("server"), creds, Options(a), json ? (Action<string>)null : (m => Ui.Dim("  " + m)));
             }
             if (d == null) { Ui.Error("This snapshot has no exposure data (made by ADLens 1.0). Run a new scan."); return 2; }
             var rows = ADLens.Core.Exposure.Rows(d, a.Has("all"));
@@ -83,7 +90,9 @@ namespace ADLens.Cli
             {
                 Ui.WriteJson(new { d.RunAs, d.RunAsPrivileged, Attributes = d.Attributes.Count, d.ContainersChecked, d.PreWin2000, d.Notes,
                     Rows = rows.Select(r => new { Attribute = r.Attr.Name, r.Risk, r.Verdict, r.Attr.Confidential, r.Attr.Custom, PropertySet = r.PropertySetName,
-                                                  ReadableBy = r.ReadableBy.Select(g => new { g.Principal, Where = g.Where, Right = ADLens.Core.Exposure.Describe(g, d) }), r.YourCount }) });
+                                                  ReadableBy = r.ReadableBy.Select(g => new { g.Principal, Where = g.Where, Right = ADLens.Core.Exposure.DescribeFull(g, d), g.Scope, g.Inherited }),
+                                                  r.YourCount, Condition = r.Condition, Validation = r.Validation.ToString(), r.ValidationText, r.Capped,
+                                                  Caveat = ADLens.Core.Exposure.CaveatFor(d, r.Sensitive, r.Validation) }), d.DomainRights, d.UserPwdSupport });
                 return rows.Any(r => r.Risk == Risk.High) ? 4 : 0;
             }
             Ui.Title("Attribute exposure  (" + d.Attributes.Count + " attributes, " + d.ContainersChecked + " permission lists, run as " + d.RunAs +
@@ -95,10 +104,13 @@ namespace ADLens.Cli
             foreach (var r in rows.Take(a.Int("limit", one != null ? 1 : 60)))
             {
                 Ui.RiskLine(r.Risk, r.Attr.Name + (r.Attr.Confidential ? "  [confidential]" : "") + (r.PropertySetName != null ? "  {" + r.PropertySetName + "}" : "") +
-                                    (r.YourCount != null ? "  you: " + r.YourCount : ""));
+                                    (r.Validation != ADLens.Core.Validation.None ? "  [" + r.ValidationLabel + "]" : ""));
                 Ui.Dim("         " + r.Verdict);
+                if (r.ValidationText != null && (one != null || r.Risk >= Risk.Medium)) Ui.Dim("         Validation: " + r.ValidationText);
+                string cav = ADLens.Core.Exposure.CaveatFor(d, r.Sensitive, r.Validation);
+                if (cav != null && (one != null || r.Risk >= Risk.Medium)) Ui.Dim("         Note: " + cav);
                 if (one != null || r.Risk >= Risk.Medium)
-                    foreach (var g in r.ReadableBy.Take(one != null ? 200 : 4)) Console.WriteLine("           - " + g.Principal + ": " + ADLens.Core.Exposure.Describe(g, d) + "  @ " + Ui.Cut(g.Where, 70));
+                    foreach (var g in r.ReadableBy.Take(one != null ? 200 : 4)) Console.WriteLine("           - " + g.Principal + ": " + ADLens.Core.Exposure.DescribeFull(g, d) + "  @ " + Ui.Cut(g.Where, 70));
                 if (one != null && r.Sensitive != null) { foreach (var l in Ui.Wrap("Why: " + r.Sensitive.Why, 74)) Ui.Dim("         " + l); foreach (var l in Ui.Wrap("Do: " + r.Sensitive.Rec, 74)) Console.WriteLine("         " + l); }
             }
             Ui.Explain("ADLens reads the permissions (DACLs) of the domain, every OU and container and the default permissions of new objects, keeps the entries " +

@@ -250,24 +250,40 @@ pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:aut
             Card(sb, "Pre-Win2000 members", d.PreWin2000.Count.ToString());
             sb.Append("</div>");
             foreach (var n in d.Notes) sb.Append("<p class=\"mono\">Note: ").Append(E(n)).Append("</p>");
-            sb.Append("<h2>Attributes</h2><table><tr><th>Risk</th><th>Attribute</th><th>Confidential</th><th>Property set</th><th>Readable by (broad groups)</th><th>You could read</th><th>Verdict</th></tr>");
+            sb.Append("<h2>Attributes</h2><table><tr><th>Risk</th><th>Attribute</th><th>Confidential</th><th>Property set</th><th>Readable by (broad groups)</th><th>Validation</th><th>Verdict</th></tr>");
             foreach (var r in rows)
                 sb.Append("<tr><td>").Append(Pill(r.Risk)).Append("</td><td class=\"mono\">").Append(E(r.Attr.Name)).Append(r.Attr.Custom ? " <small>(custom)</small>" : "")
                   .Append("</td><td>").Append(r.Attr.Confidential ? "yes" : "").Append("</td><td>").Append(E(r.PropertySetName)).Append("</td><td>").Append(E(r.ReadableText))
-                  .Append("</td><td>").Append(r.YourCount == null ? "" : r.YourCount.ToString()).Append("</td><td>").Append(E(r.Verdict)).Append("</td></tr>");
-            sb.Append("</table><h2>Where the broad read permissions are</h2><table><tr><th>Group</th><th>Permission</th><th>Set on</th></tr>");
+                  .Append("</td><td title=\"").Append(E(r.ValidationText)).Append("\">").Append(r.Validation == Validation.None ? "" : E(r.ValidationLabel))
+                  .Append("</td><td>").Append(E(r.Verdict)).Append(CaveatHtml(d, r)).Append("</td></tr>");
+            sb.Append("</table><h2>Where the broad read permissions are</h2><table><tr><th>Group</th><th>Permission and scope</th><th>Set on</th></tr>");
             foreach (var g in d.Grants.Where(g => !g.Deny).GroupBy(g => g.Principal + "|" + Exposure_Describe(g, d) + "|" + g.Where).Select(x => x.First()).OrderBy(g => g.Principal).Take(2000))
                 sb.Append("<tr><td>").Append(E(g.Principal)).Append("</td><td>").Append(E(Exposure_Describe(g, d))).Append("</td><td class=\"mono\">").Append(E(g.Where)).Append("</td></tr>");
-            sb.Append("</table><h2>How it works</h2><div class=\"explain\">ADLens reads the permissions (DACL only) of the domain, every OU and container and the default permissions of new users, " +
+            sb.Append("</table>");
+            if (d.DomainRights != null && d.DomainRights.Count > 0)
+            {
+                sb.Append("<h2>Extended rights on the domain head</h2><table><tr><th>Principal</th><th>Right</th><th>Allow/Deny</th><th>Scope</th></tr>");
+                foreach (var x in d.DomainRights.OrderBy(x => x.Principal))
+                    sb.Append("<tr><td>").Append(E(x.Principal)).Append("</td><td>").Append(E(x.Right)).Append("</td><td>").Append(x.Deny ? "deny" : "allow").Append("</td><td>").Append(E(x.Scope)).Append("</td></tr>");
+                sb.Append("</table>");
+            }
+            sb.Append("<h2>How it works</h2><div class=\"explain\">Two stages. Stage 1 asks whether a broad group's permissions allow reading the attribute. Stage 2 asks whether any object actually holds a value, " +
+                      "with a presence-only count (no values are requested). A HIGH needs both. Not populated means the permission is a hygiene item, not an exposure; manual means the count could not be done. ADLens reads the permissions (DACL only) of the domain, every OU and container and the default permissions of new users, " +
                       "computers and groups, keeps the entries of broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) " +
                       "and works out for every attribute whether they can read it. A confidential attribute (searchFlags 0x80) needs read property plus control access. " +
-                      "'You could read' counts the objects on which the scanning account could read the attribute; ADLens never requests the values. Permissions set directly on " +
-                      "single objects (not containers) are not part of the table - the 'you could read' count includes them.</div>");
+                      "The stage 2 count only sees objects where the scanning account can read the attribute, so run it as a normal user to see what such a user sees. Permissions set directly on " +
+                      "single objects (not containers) are not part of the table - the stage 2 count includes them.</div>");
             sb.Append("<footer>").Append(Footer()).Append("</footer></main></body></html>");
             return sb.ToString();
         }
 
-        private static string Exposure_Describe(ReadGrant g, ExposureData d) { return ADLens.Core.Exposure.Describe(g, d); }
+        private static string Exposure_Describe(ReadGrant g, ExposureData d) { return ADLens.Core.Exposure.DescribeFull(g, d); }
+
+        private static string CaveatHtml(ExposureData d, ExposureRow r)
+        {
+            string c = ADLens.Core.Exposure.CaveatFor(d, r.Sensitive, r.Validation);
+            return c == null || r.Risk < Risk.Medium ? "" : "<br><small>" + E(c) + "</small>";
+        }
 
         public static string Forest(ForestSnapshot s, List<ForestFact> facts, string version, DateTime generated)
         {

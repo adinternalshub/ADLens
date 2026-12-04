@@ -120,6 +120,13 @@ namespace ADLens.Core
             x.Effective.Add(new EffectiveCount { Attribute = "msFVE-RecoveryPassword", Count = 0 });
             x.Effective.Add(new EffectiveCount { Attribute = "userPassword", Count = 1 });
             x.PreWin2000.Add("Authenticated Users");
+            x.Domain = Root; x.UserPwdSupport = "0 (not set)";
+            foreach (var r in new[] { Exposure.ReplGetChanges, Exposure.ReplGetChangesAll })
+            {
+                x.DomainRights.Add(new RightGrant { Principal = "svc-idsync", Sid = "S-1-5-21-1-2-3-1608", Right = Exposure.ExtendedRights[r], RightGuid = r, Scope = Exposure.ScopeObject });
+                x.DomainRights.Add(new RightGrant { Principal = "Enterprise Domain Controllers", Sid = "S-1-5-9", Right = Exposure.ExtendedRights[r], RightGuid = r, Scope = Exposure.ScopeObject });
+            }
+            x.DomainRights.Add(new RightGrant { Principal = "Everyone", Sid = "S-1-1-0", Right = "Change Password", RightGuid = "ab721a53-1e2f-11d0-9819-00aa0040529b", Scope = Exposure.ScopeObject, Broad = true });
             x.PasswordLike.Add(new ScanObject { Name = "scanner", Dn = "CN=scanner,OU=Users,OU=Lab,DC=lab,DC=local", Detail = "description/info matches 'pass' or 'pwd' (text not shown)" });
             x.Audit = new AuditInfo { Checked = true, DsChanges = false, UserManagement = true, GroupManagement = true, Sources = "{6AC1786C-016F-11D2-945F-00C04FB984F9}",
                                       Note = "Checked 2 GPO(s) linked to the Domain Controllers OU and the domain." };

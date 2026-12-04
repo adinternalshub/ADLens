@@ -69,7 +69,9 @@ the native command that proves it.
 - **Attribute Exposure** (new in 1.1) - for **every attribute in the schema**, which broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) can read it:
   - Worked out from the **real permissions** of the domain, every OU and container and the default permissions of new objects, including property sets and the **confidential** bit (read property *and* control access).
   - **Sensitive attributes first:** LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker recovery keys, gMSA passwords, TPM owner information, `userPassword`/`unixUserPassword`, credential-roaming keys and replication metadata.
-  - **"You could read" column:** how many objects the scanning account can read each sensitive attribute on - **counted, never read**. Run it as a normal user to see exactly what any user can see.
+  - **Two-stage rating (1.2):** stage 1 asks whether a broad group's permissions allow the read; stage 2 counts whether any object really holds a value (**counted, never read**). HIGH needs both; readable but empty is LOW; a count that could not finish says *manual validation required*.
+  - **Full ACE scope:** this object only / descendants / object class / property set / inherited / allow or deny / control access.
+  - **DCSync check:** replication rights resolved by GUID on the domain head, expected holders left out.
   - Flags custom attributes whose names suggest secrets (`...Password`, `...Pin`, `...Token`) but are **not confidential**.
   - Shows where each broad permission is set, with a `dsacls` command to check it.
 
@@ -154,6 +156,7 @@ ADLens.exe /demo                             open the window with sample data
 ADLens.exe meta <user|group|computer$|DN>    replication timeline + insights
      --all-dcs  --who  --attr member  --since 30  --ops  --html f.html  --save f.json  --load a.json,b.json
 ADLens.exe scan [--html f.html] [--save f.json]   (exit code 4 = HIGH findings)
+     --threads 4  parallel LDAP connections (default 2-4)   --timeout 120  seconds per search page
 ADLens.exe exposure [--all] [--attr ms-Mcs-AdmPwd] [--html f.html]   who can read which attribute
 ADLens.exe reference --out REFERENCE.md
 ADLens.exe switch get | explain pos7 | plan pos7 0

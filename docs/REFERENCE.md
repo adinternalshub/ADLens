@@ -4,7 +4,7 @@
 
 **Every switch, flag and time value that ADLens decodes - what it is, what it changes, its impact, when admins change it, and what we recommend.**
 
-Version 1.1.0 &middot; Jinish Kunjilikkattil &middot; [ADInternals Hub](https://adinternalshub.com/) &middot; [github.com/adinternalshub/ADLens](https://github.com/adinternalshub/ADLens)
+Version 1.2.0 &middot; Jinish Kunjilikkattil &middot; [ADInternals Hub](https://adinternalshub.com/) &middot; [github.com/adinternalshub/ADLens](https://github.com/adinternalshub/ADLens)
 
 > This guide is generated from the same knowledge base that ADLens shows in its explain panels and uses for Risk Scan recommendations (`ADLens.exe reference --out docs\REFERENCE.md`), so the tool and the guide always agree.
 
@@ -1635,9 +1635,9 @@ Whether an account can read an attribute is decided by the permissions (the DACL
 | **Read it** | `ADLens.exe exposure --all     or     dsacls "OU=Workstations,DC=contoso,DC=com"` |
 | **Change it** | Permissions: Active Directory Users and Computers > Advanced Features > object > Security. Confidential bit: Schema Admins (searchFlags). |
 
-Sensitive attributes ADLens watches (values are never read; ADLens only counts how many it could read):
+Sensitive attributes ADLens watches (values are never read; ADLens only counts how many objects hold one). The risk below is the rating when the attribute is **populated and readable by a broad group**; see *How exposure is rated* for the two-stage rating:
 
-| Attribute | Area | Risk if broad groups can read it | Why |
+| Attribute | Area | Risk if populated and readable by broad groups | Why |
 |---|---|---|---|
 | `ms-Mcs-AdmPwd` | LAPS (legacy) | HIGH | Legacy Microsoft LAPS stores each computer's local Administrator password here in clear text. Whoever can read it is local admin on that computer. |
 | `msLAPS-Password` | Windows LAPS | HIGH | Windows LAPS stores the local Administrator password here in clear text when password encryption is off. |
@@ -1658,6 +1658,16 @@ Sensitive attributes ADLens watches (values are never read; ADLens only counts h
 | `msDS-ReplAttributeMetaData` | Replication metadata | INFO | When and on which DC every attribute last changed, including password changes (unicodePwd row). Useful for forensics and for attackers' reconnaissance. |
 | `msDS-ReplValueMetaData` | Replication metadata | INFO | Per-value history of linked attributes: who was added to or removed from a group, when and on which DC. |
 
+<a id="exp-rating"></a>
+
+### How exposure is rated (condition + validated impact)
+
+- **What it is:** How ADLens rates an exposed sensitive attribute, in two stages. Stage 1, the condition: the permissions let a broad group read it. Stage 2, the validated impact: ADLens counts how many objects hold a value the scanning account can see (presence filter, values never requested).
+- **What it changes:** HIGH needs both: a secret that is populated and readable by a broad group. Readable but empty is LOW (configuration review). Readable but not provable from this account is 'manual validation required' (MEDIUM for a HIGH secret, otherwise LOW).
+- **Impact:** Scan as a normal account: then an empty count proves that nothing is disclosed, and a non-zero count proves the leak. An admin account sees every value, so it can only prove 'populated' or 'empty'.
+- **When admins change it:** Every exposure scan; and when a finding needs to be explained to a reviewer.
+- **Recommendation:** Treat 'Populated' findings first, then 'Manual validation required', then the LOW configuration reviews.
+
 <a id="exp-sensitive"></a>
 
 ### Sensitive attributes readable by broad groups
@@ -1667,6 +1677,16 @@ Sensitive attributes ADLens watches (values are never read; ADLens only counts h
 - **Impact:** One wrong permission on an OU - typically 'All extended rights' or full control given to Domain Users or Authenticated Users - exposes every computer below it.
 - **When admins change it:** Help-desk delegation done with the Delegation Wizard or a quick 'full control' to fix a problem; LAPS read rights given to a large group.
 - **Recommendation:** Grant read (and control access for confidential attributes) only to the small group that needs it, on the OUs where it is needed. Review with dsacls or ADLens.exe exposure --attr <name>.
+
+<a id="exp-dcsync"></a>
+
+### Replication rights (DCSync)
+
+- **What it is:** DCSync: asking a DC to replicate secrets. It needs DS-Replication-Get-Changes {1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} and DS-Replication-Get-Changes-All {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} on the domain head (or all extended rights / full control there).
+- **What it changes:** The holder can read every password hash, including krbtgt's, from any DC without logging on to it.
+- **Impact:** ADLens resolves the replication GUIDs on the domain head explicitly and lists every holder outside the defaults (Domain Controllers, Enterprise DCs, RODCs, Administrators, Domain/Enterprise Admins). GenericRead and other extended rights are never treated as DCSync.
+- **When admins change it:** Directory sync accounts (Entra Connect), some backup and identity products; attackers add it for persistence.
+- **Recommendation:** Keep the list to the documented sync account. Remove anything else after checking its owner.
 
 <a id="exp-confidential"></a>
 
@@ -1767,4 +1787,4 @@ Checks from the domain policy, the krbtgt account, the trusts and the forest set
 Copyright (c) 2026 Jinish Kunjilikkattil. Released under the MIT License. See LICENSE for details.  
 ADInternals Lens by Jinish Kunjilikkattil - https://adinternalshub.com/
 
-*Generated by ADLens.exe 1.1.0. Sources: [MS-ADTS] (dSHeuristics, flag tables), [MS-KILE] (encryption types), Microsoft Learn and KB articles named in each entry.*
+*Generated by ADLens.exe 1.2.0. Sources: [MS-ADTS] (dSHeuristics, flag tables), [MS-KILE] (encryption types), Microsoft Learn and KB articles named in each entry.*

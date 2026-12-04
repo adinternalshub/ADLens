@@ -375,6 +375,61 @@ internal static class Tests
             True(f.Any(x => x.RuleId == "exp-custom-acmeAppPassword"), "custom");
             True(!f.Any(x => x.RuleId == "exp-msFVE-RecoveryPassword"), "bitlocker should be safe");
         });
+        Test("scope: a 'this object only' ACE on an OU does not reach child objects", () =>
+        {
+            var sd = new System.Security.AccessControl.RawSecurityDescriptor("D:(A;;GR;;;AU)(A;CI;RP;;;WD)");
+            var g = Exposure.GrantsFrom(sd, "OU=Domain Controllers,DC=lab,DC=local", false, new ExposureData());
+            Eq(Exposure.ScopeSelf, g.First(x => x.Principal == "Authenticated Users").Scope);
+            Eq(Exposure.ScopeBoth, g.First(x => x.Principal == "Everyone").Scope);
+            var d = new ExposureData(); d.Attributes.Add(phone); d.Grants.AddRange(g.Where(x => x.Principal == "Authenticated Users"));
+            Eq(0, Exposure.ReadersOf(d, phone).Count, "self-only grant ignored");
+        });
+        Func<int, bool, string, ExposureRow> lapsRow = (count, capped, status) =>
+        {
+            var d = new ExposureData { RunAs = "LAB\\u", RunAsPrivileged = false }; d.Attributes.Add(laps);
+            d.Grants.Add(new ReadGrant { Where = "OU=W", Principal = "Domain Users", Sid = "S-1-5-21-1-2-3-513", Kind = "rp", AppliesTo = "computer" });
+            d.Grants.Add(new ReadGrant { Where = "OU=W", Principal = "Domain Users", Sid = "S-1-5-21-1-2-3-513", Kind = "ca", AppliesTo = "computer" });
+            if (count >= 0) d.Effective.Add(new EffectiveCount { Attribute = laps.Name, Count = count, Capped = capped, Status = status });
+            return Exposure.Rows(d, false).First(r => r.Attr.Name == laps.Name);
+        };
+        Test("two-stage rating: readable + populated is HIGH", () => { var r = lapsRow(12, false, null); Eq(Validation.Populated, r.Validation); Eq(Risk.High, r.Risk); });
+        Test("two-stage rating: readable but not populated is LOW", () => { var r = lapsRow(0, false, null); Eq(Validation.NotPopulated, r.Validation); Eq(Risk.Low, r.Risk); });
+        Test("two-stage rating: count did not finish is manual (MEDIUM)", () => { var r = lapsRow(3, false, "time limit"); Eq(Validation.Manual, r.Validation); Eq(Risk.Medium, r.Risk); });
+        Test("two-stage rating: capped count shows a plus sign", () => { var r = lapsRow(10000, true, null); True(r.ValidationLabel.Contains("10000+"), r.ValidationLabel); });
+        Test("DCSync: both replication rights needed, expected holders excluded", () =>
+        {
+            Func<string, string, string, RightGrant> rg = (who, sid, guid) => new RightGrant { Principal = who, Sid = sid, RightGuid = guid, Right = Exposure.ExtendedRights[guid], Scope = Exposure.ScopeObject };
+            var rights = new List<RightGrant> {
+                rg("svc-sync", "S-1-5-21-1-2-3-1600", Exposure.ReplGetChanges), rg("svc-sync", "S-1-5-21-1-2-3-1600", Exposure.ReplGetChangesAll),
+                rg("svc-half", "S-1-5-21-1-2-3-1601", Exposure.ReplGetChanges),
+                rg("Enterprise Domain Controllers", "S-1-5-9", Exposure.ReplGetChanges), rg("Enterprise Domain Controllers", "S-1-5-9", Exposure.ReplGetChangesAll) };
+            var h = Exposure.DcSyncHolders(rights).Where(x => !Exposure.ExpectedReplicator(x.Key)).ToList();
+            Eq(1, h.Count); Eq("S-1-5-21-1-2-3-1600", h[0].Key);
+            True(Exposure.ExpectedReplicator("S-1-5-9"), "EDC expected");
+        });
+        Test("DCSync: GenericRead on the domain head is not DCSync", () =>
+        {
+            var sd = new System.Security.AccessControl.RawSecurityDescriptor("D:(A;;GR;;;AU)");
+            Eq(0, Exposure.DcSyncHolders(Exposure.ControlRightsFrom(sd, s => s, Exposure.ExtendedRights)).Count);
+        });
+        Test("demo: DCSync finding and Pre-Win2000 as configuration review", () =>
+        {
+            var f = RiskScan.Evaluate(Demo.Scan());
+            True(f.Any(x => x.RuleId.StartsWith("dcsync-") && x.Title.Contains("svc-idsync")), "dcsync");
+            True(!f.Any(x => x.RuleId.StartsWith("dcsync-") && x.Title.Contains("Enterprise Domain Controllers")), "EDC excluded");
+            True(f.First(x => x.RuleId == "prewin2000").Title.StartsWith("Configuration review"), "prewin title");
+        });
+        Test("Everyone deny ACE is not a finding", () =>
+        {
+            var d = new ExposureData(); d.Attributes.Add(laps);
+            d.Grants.Add(new ReadGrant { Where = "OU=W", Principal = "Everyone", Sid = "S-1-1-0", Kind = "full", Deny = true });
+            True(!Exposure.Findings(d).Any(x => x.Title.Contains("Everyone")), "deny");
+        });
+        Test("incomplete checks become a LOW finding", () =>
+        {
+            var s = Demo.Scan(); s.Notes = new List<string> { "Population count: unicodePwd: incomplete - time limit" };
+            True(RiskScan.Evaluate(s).Any(x => x.RuleId == "scan-incomplete" && x.Risk == Risk.Low), "incomplete");
+        });
         Test("Time Machine: a future time stamp is flagged HIGH", () =>
         {
             var m = new ObjectMetadata { ObjectDn = "CN=Domain Admins,CN=Users,DC=lab,DC=local" };

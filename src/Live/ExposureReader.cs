@@ -18,99 +18,218 @@ using ADLens.Core.Replication;
 
 namespace ADLens.Live
 {
-    public static class ExposureReader
+    /// <summary>The exposure check as parallel tasks. Phase 1 reads the schema, permissions and settings side by side; the
+    /// permissions are parsed once the class names are known; phase 2 runs one scoped, capped population count per sensitive
+    /// attribute (values are never requested) plus the domain-head extended rights, again in parallel.</summary>
+    public sealed class ExposureJob
     {
         private static readonly string[] DefaultSdClasses = { "user", "computer", "group", "inetOrgPerson", "msFVE-RecoveryInformation" };
+        private readonly ParallelScanner _ps; private readonly Creds _creds; private readonly Action<string> _say;
+        private readonly ExposureData _d = new ExposureData();
+        private readonly object _gate = new object();
+        private string _nc, _schema, _config;
+        private readonly Dictionary<string, string> _defaultSds = new Dictionary<string, string>();
+        private readonly List<KeyValuePair<string, byte[]>> _rawSds = new List<KeyValuePair<string, byte[]>>();
+        private readonly List<KeyValuePair<SearchResultEntry, byte[]>> _gmsaRaw = new List<KeyValuePair<SearchResultEntry, byte[]>>();
+        private readonly Dictionary<string, string> _rightNames = new Dictionary<string, string>(Exposure.ExtendedRights, StringComparer.OrdinalIgnoreCase);
 
-        public static ExposureData Read(LdapSession ldap, Creds creds, Action<string> progress)
+        public ExposureJob(ParallelScanner ps, Creds creds, Action<string> progress)
         {
-            var d = new ExposureData();
-            Action<string> say = m => { if (progress != null) progress(m); };
-            var root = ldap.RootDse("defaultNamingContext", "schemaNamingContext");
-            string nc = LdapSession.Str(root, "defaultNamingContext"), schema = LdapSession.Str(root, "schemaNamingContext");
-            d.RunAs = creds == null ? Environment.UserDomainName + "\\" + Environment.UserName : creds.Display;
-            d.RunAsPrivileged = creds == null ? IsPrivilegedToken() : (bool?)null;
+            _ps = ps; _creds = creds; _say = m => { if (progress != null) progress(m); };
+            var root = ps.Primary.RootDse("defaultNamingContext", "schemaNamingContext", "configurationNamingContext");
+            _nc = LdapSession.Str(root, "defaultNamingContext"); _schema = LdapSession.Str(root, "schemaNamingContext");
+            _config = LdapSession.Str(root, "configurationNamingContext");
+            _d.Domain = _nc;
+            _d.RunAs = creds == null ? Environment.UserDomainName + "\\" + Environment.UserName : creds.Display;
+            _d.RunAsPrivileged = creds == null ? ExposureReader.IsPrivilegedToken() : (bool?)null;
+        }
 
-            say("Reading the schema (every attribute)...");
-            foreach (var e in ldap.SearchPaged(schema, "(objectClass=attributeSchema)", 200000, "lDAPDisplayName", "schemaIDGUID", "attributeSecurityGUID", "searchFlags", "systemFlags"))
+        public List<ScanTask> Phase1()
+        {
+            var d = _d; string nc = _nc, schema = _schema;
+            return new List<ScanTask>
             {
-                string name = LdapSession.Str(e, "lDAPDisplayName"); var g = GuidOf(e, "schemaIDGUID");
-                if (name == null || g == null) continue;
-                d.Attributes.Add(new SchemaAttr { Name = name, Guid = g, PropertySet = GuidOf(e, "attributeSecurityGUID"),
+                new ScanTask("Exposure: schema attributes", ldap =>
+                {
+                    var list = new List<SchemaAttr>();
+                    foreach (var e in ldap.SearchPaged(schema, "(objectClass=attributeSchema)", 200000, "lDAPDisplayName", "schemaIDGUID", "attributeSecurityGUID", "searchFlags", "systemFlags"))
+                    {
+                        string name = LdapSession.Str(e, "lDAPDisplayName"); var g = ExposureReader.GuidOf(e, "schemaIDGUID");
+                        if (name == null || g == null) continue;
+                        list.Add(new SchemaAttr { Name = name, Guid = g, PropertySet = ExposureReader.GuidOf(e, "attributeSecurityGUID"),
                                                   SearchFlags = LdapSession.Int(e, "searchFlags") ?? 0, SystemFlags = LdapSession.Int(e, "systemFlags") ?? 0 });
-            }
-            var defaultSds = new Dictionary<string, string>();
-            foreach (var e in ldap.SearchPaged(schema, "(objectClass=classSchema)", 50000, "lDAPDisplayName", "schemaIDGUID", "defaultSecurityDescriptor"))
-            {
-                string name = LdapSession.Str(e, "lDAPDisplayName"); var g = GuidOf(e, "schemaIDGUID");
-                if (name == null || g == null) continue;
-                d.ClassNames[g] = name;
-                if (DefaultSdClasses.Contains(name, StringComparer.OrdinalIgnoreCase)) defaultSds[name] = LdapSession.Str(e, "defaultSecurityDescriptor");
-            }
-            if (d.Attributes.Count == 0) d.Notes.Add("The schema could not be read with this account; the attribute list is empty.");
+                    }
+                    lock (_gate) d.Attributes.AddRange(list);
+                }),
+                new ScanTask("Exposure: classes and default permissions", ldap =>
+                {
+                    foreach (var e in ldap.SearchPaged(schema, "(objectClass=classSchema)", 50000, "lDAPDisplayName", "schemaIDGUID", "defaultSecurityDescriptor"))
+                    {
+                        string name = LdapSession.Str(e, "lDAPDisplayName"); var g = ExposureReader.GuidOf(e, "schemaIDGUID");
+                        if (name == null || g == null) continue;
+                        lock (_gate)
+                        {
+                            d.ClassNames[g] = name;
+                            if (DefaultSdClasses.Contains(name, StringComparer.OrdinalIgnoreCase)) _defaultSds[name] = LdapSession.Str(e, "defaultSecurityDescriptor");
+                        }
+                    }
+                }),
+                new ScanTask("Exposure: permissions of the domain, OUs and containers", ldap =>
+                {
+                    var sdControl = new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl);
+                    foreach (var e in ldap.SearchPagedWith(nc, "(|(objectClass=domainDNS)(objectClass=organizationalUnit)(objectClass=container)(objectClass=builtinDomain))",
+                                                           SearchScope.Subtree, 50000, new DirectoryControl[] { sdControl }, "nTSecurityDescriptor"))
+                    {
+                        var b = ExposureReader.Bytes(e, "nTSecurityDescriptor");
+                        if (b != null) lock (_gate) _rawSds.Add(new KeyValuePair<string, byte[]>(e.DistinguishedName, b));
+                    }
+                }),
+                new ScanTask("Exposure: Pre-Windows 2000 Compatible Access", ldap =>
+                {
+                    foreach (var m in ldap.ReadAllValues("CN=Pre-Windows 2000 Compatible Access,CN=Builtin," + nc, "member"))
+                    {
+                        string rdn = DsaName.FirstRdnValue(m) ?? m, broad = Exposure.BroadName(rdn);
+                        if (broad != null) lock (_gate) d.PreWin2000.Add(broad);
+                    }
+                }),
+                new ScanTask("Exposure: extended-right names and dSHeuristics", ldap =>
+                {
+                    if (_config == null) return;
+                    foreach (var e in ldap.Search("CN=Extended-Rights," + _config, "(objectClass=controlAccessRight)", SearchScope.OneLevel, "rightsGuid", "displayName", "cn"))
+                    {
+                        string g = LdapSession.Str(e, "rightsGuid"), n = LdapSession.Str(e, "displayName") ?? LdapSession.Str(e, "cn");
+                        if (g != null && n != null) lock (_gate) if (!_rightNames.ContainsKey(g)) _rightNames[g] = n;
+                    }
+                    var ds = ldap.Base("CN=Directory Service,CN=Windows NT,CN=Services," + _config, "dSHeuristics");
+                    string h = LdapSession.Str(ds, "dSHeuristics") ?? "";
+                    d.UserPwdSupport = h.Length >= 9 ? h.Substring(8, 1) : "0 (not set)";
+                }),
+                new ScanTask("Exposure: passwords written in description or info", ldap =>
+                {
+                    // Prefix-free substring searches are slow on big domains: bounded by the server time limit, partial results are kept.
+                    var list = new List<ScanObject>();
+                    foreach (var e in ldap.SearchPaged(nc, "(&(|(objectCategory=person)(objectCategory=computer))(|(description=*pass*)(info=*pass*)(description=*pwd*)(info=*pwd*)(description=*kennwort*)(description=*wachtwoord*)))",
+                                                       500, "sAMAccountName", "cn"))
+                        list.Add(new ScanObject { Name = LdapSession.Str(e, "sAMAccountName") ?? LdapSession.Str(e, "cn"), Dn = e.DistinguishedName, Detail = "description/info matches 'pass' or 'pwd' (text not shown)" });
+                    lock (_gate) d.PasswordLike.AddRange(list);
+                }),
+                new ScanTask("Exposure: gMSA password readers", ldap =>
+                {
+                    foreach (var e in ldap.SearchPaged(nc, "(objectClass=msDS-GroupManagedServiceAccount)", 5000, "sAMAccountName", "msDS-GroupMSAMembership"))
+                    {
+                        var b = ExposureReader.Bytes(e, "msDS-GroupMSAMembership");
+                        if (b != null) lock (_gate) _gmsaRaw.Add(new KeyValuePair<SearchResultEntry, byte[]>(e, b));
+                    }
+                }),
+                new ScanTask("Exposure: audit settings in SYSVOL", ldap =>
+                {
+                    // SYSVOL is a file share: an unreachable DFS target can block File.Exists for minutes. Watchdog it.
+                    AuditInfo a = null; Exception err;
+                    bool done = ParallelScanner.RunWithTimeout(() => a = ExposureReader.ReadAudit(ldap, nc, _creds), TimeSpan.FromSeconds(Math.Max(15, Math.Min(60, _ps.Options.TimeLimitSeconds))), out err);
+                    if (!done) a = new AuditInfo { Note = "SYSVOL did not answer in time; audit settings were not checked." };
+                    else if (err != null) a = new AuditInfo { Note = "Could not read SYSVOL: " + err.Message };
+                    d.Audit = a;
+                    if (!done) _ps.Note("Audit settings (SYSVOL): timed out");
+                }),
+            };
+        }
 
-            say("Reading permissions of the domain, OUs and containers (DACL only)...");
-            var sdControl = new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl);
-            var holders = ldap.SearchPagedWith(nc, "(|(objectClass=domainDNS)(objectClass=organizationalUnit)(objectClass=container)(objectClass=builtinDomain))",
-                                               SearchScope.Subtree, 50000, new DirectoryControl[] { sdControl }, "nTSecurityDescriptor");
-            foreach (var e in holders)
+        /// <summary>Parses what phase 1 collected, runs phase 2 and returns the data.</summary>
+        public ExposureData Finish()
+        {
+            var d = _d;
+            if (d.Attributes.Count == 0) d.Notes.Add("The schema could not be read with this account; the attribute list is empty.");
+            byte[] head = null;
+            foreach (var kv in _rawSds)
             {
-                var sd = SdOf(e, "nTSecurityDescriptor");
-                if (sd == null) continue;
+                RawSecurityDescriptor sd;
+                try { sd = new RawSecurityDescriptor(kv.Value, 0); } catch { continue; }
                 d.ContainersChecked++;
-                d.Grants.AddRange(Exposure.GrantsFrom(sd, e.DistinguishedName, false, d));
+                d.Grants.AddRange(Exposure.GrantsFrom(sd, kv.Key, false, d));
+                if (Text.Same(kv.Key, _nc)) head = kv.Value;
             }
             if (d.ContainersChecked == 0) d.Notes.Add("No permissions could be read (nTSecurityDescriptor). The 'readable by' column is empty.");
-            foreach (var kv in defaultSds)
+            foreach (var kv in _defaultSds)
             {
                 if (string.IsNullOrEmpty(kv.Value)) continue;
                 try { d.Grants.AddRange(Exposure.GrantsFrom(new RawSecurityDescriptor(kv.Value), "default permissions of new '" + kv.Key + "' objects", true, d)); }
                 catch (Exception ex) { d.Notes.Add("Could not read the default permissions of '" + kv.Key + "': " + ex.Message); }
             }
-
-            say("Checking Pre-Windows 2000 Compatible Access...");
-            foreach (var m in ldap.ReadAllValues("CN=Pre-Windows 2000 Compatible Access,CN=Builtin," + nc, "member"))
+            foreach (var kv in _gmsaRaw)
             {
-                string rdn = DsaName.FirstRdnValue(m) ?? m, broad = Exposure.BroadName(rdn);
-                if (broad != null) d.PreWin2000.Add(broad);
-            }
-
-            say("Counting what this account can read (values are never read)...");
-            foreach (var s in Exposure.Catalog)
-            {
-                if (!d.Attributes.Any(a => Text.Same(a.Name, s.Name)) || s.Risk < Risk.Low) continue;
-                if (s.Name.StartsWith("msDS-Repl")) continue;   // constructed: cannot be used in a filter
-                int n = ldap.SearchPagedWith(nc, "(" + s.Name + "=*)", SearchScope.Subtree, 100000, null, "1.1").Count;
-                d.Effective.Add(new EffectiveCount { Attribute = s.Name, Count = n });
-            }
-
-            say("Looking for passwords written in description or info...");
-            foreach (var e in ldap.SearchPaged(nc, "(&(|(objectCategory=person)(objectCategory=computer))(|(description=*pass*)(info=*pass*)(description=*pwd*)(info=*pwd*)(description=*kennwort*)(description=*wachtwoord*)))",
-                                               500, "sAMAccountName", "cn"))
-                d.PasswordLike.Add(new ScanObject { Name = LdapSession.Str(e, "sAMAccountName") ?? LdapSession.Str(e, "cn"), Dn = e.DistinguishedName, Detail = "description/info matches 'pass' or 'pwd' (text not shown)" });
-
-            say("Checking who can retrieve gMSA passwords...");
-            foreach (var e in ldap.SearchPaged(nc, "(objectClass=msDS-GroupManagedServiceAccount)", 5000, "sAMAccountName", "msDS-GroupMSAMembership"))
-            {
-                var sd = SdOf(e, "msDS-GroupMSAMembership");
-                if (sd == null) continue;
-                var broad = Exposure.GrantsFrom(sd, e.DistinguishedName, true, d).Where(g => !g.Deny).Select(g => g.Principal).Distinct().ToList();
+                RawSecurityDescriptor sd;
+                try { sd = new RawSecurityDescriptor(kv.Value, 0); } catch { continue; }
+                var broad = Exposure.GrantsFrom(sd, kv.Key.DistinguishedName, true, d).Where(g => !g.Deny).Select(g => g.Principal).Distinct().ToList();
                 if (broad.Count > 0)
-                    d.Gmsa.Add(new ScanObject { Name = LdapSession.Str(e, "sAMAccountName"), Dn = e.DistinguishedName, Detail = "password retrievable by " + string.Join(", ", broad) });
+                    d.Gmsa.Add(new ScanObject { Name = LdapSession.Str(kv.Key, "sAMAccountName"), Dn = kv.Key.DistinguishedName, Detail = "password retrievable by " + string.Join(", ", broad) });
             }
 
-            say("Reading the audit settings of the domain controllers' GPOs (SYSVOL)...");
-            d.Audit = ReadAudit(ldap, nc, creds);
+            _say("Counting populated values (values are never read)...");
+            var tasks = new List<ScanTask>();
+            int cap = _ps.Options.CountCap;
+            foreach (var s0 in Exposure.Catalog)
+            {
+                var s = s0;
+                if (!d.Attributes.Any(a => Text.Same(a.Name, s.Name)) || s.Risk < Risk.Low || s.NotByAcl) continue;
+                if (s.Name.StartsWith("msDS-Repl")) continue;   // constructed: cannot be used in a filter
+                tasks.Add(new ScanTask("Population count: " + s.Name, ldap =>
+                {
+                    string cat = Exposure.CategoryFilter(s), filter = cat == null ? "(" + s.Name + "=*)" : "(&" + cat + "(" + s.Name + "=*))";
+                    bool capped, complete;
+                    int n = ldap.Count(_nc, filter, cap, out capped, out complete);
+                    var ec = new EffectiveCount { Attribute = s.Name, Count = n, Capped = capped, Status = complete ? null : "time or size limit reached" };
+                    lock (_gate) d.Effective.Add(ec);
+                }));
+            }
+            if (head != null)
+            {
+                var headBytes = head;
+                tasks.Add(new ScanTask("Exposure: extended rights on the domain head", ldap =>
+                {
+                    var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    Func<string, string> nameOf = sid =>
+                    {
+                        string n;
+                        if (names.TryGetValue(sid, out n)) return n;
+                        n = Exposure.BroadName(sid);
+                        if (n == null)
+                        {
+                            try { var e = ldap.Base("<SID=" + sid + ">", "sAMAccountName"); n = LdapSession.Str(e, "sAMAccountName"); } catch { }
+                        }
+                        return names[sid] = n ?? sid;
+                    };
+                    var rights = Exposure.ControlRightsFrom(new RawSecurityDescriptor(headBytes, 0), nameOf, _rightNames);
+                    lock (_gate) d.DomainRights.AddRange(rights);
+                }));
+            }
+            _ps.Run(tasks, "Exposure counts");
+            d.Effective.Sort((a, b) => string.Compare(a.Attribute, b.Attribute, StringComparison.OrdinalIgnoreCase));
+            foreach (var n in _ps.Notes.Where(x => x.StartsWith("Population count") || x.StartsWith("Exposure")))
+                if (!d.Notes.Contains(n)) d.Notes.Add(n);
             return d;
         }
+    }
 
-        private static string GuidOf(SearchResultEntry e, string attr)
+    public static class ExposureReader
+    {
+        /// <summary>Stand-alone exposure check (the Exposure page and "adlens scan --exposure-only").</summary>
+        public static ExposureData Read(string server, Creds creds, ScanOptions options, Action<string> progress)
+        {
+            using (var ps = new ParallelScanner(server, creds, options, progress))
+            {
+                var job = new ExposureJob(ps, creds, progress);
+                ps.Run(job.Phase1(), "Exposure");
+                return job.Finish();
+            }
+        }
+
+        internal static string GuidOf(SearchResultEntry e, string attr)
         {
             var b = Bytes(e, attr);
             return b != null && b.Length == 16 ? new Guid(b).ToString() : null;
         }
 
-        private static byte[] Bytes(SearchResultEntry e, string attr)
+        internal static byte[] Bytes(SearchResultEntry e, string attr)
         {
             if (e == null || !e.Attributes.Contains(attr)) return null;
             var v = e.Attributes[attr].GetValues(typeof(byte[]));
@@ -125,7 +244,7 @@ namespace ADLens.Live
         }
 
         /// <summary>Is the current Windows logon a member of an admin group? (Domain/Enterprise/Schema Admins, Administrators, Account/Server/Backup Operators.)</summary>
-        private static bool? IsPrivilegedToken()
+        internal static bool? IsPrivilegedToken()
         {
             try
             {
@@ -145,7 +264,7 @@ namespace ADLens.Live
         // ------------------------------------------------------------------------------------------------- audit policy (SYSVOL)
         private const string DsChanges = "0cce923c-69ae-11d9-bed3-505054503030", UserMgmt = "0cce9235-69ae-11d9-bed3-505054503030", GroupMgmt = "0cce9237-69ae-11d9-bed3-505054503030";
 
-        private static AuditInfo ReadAudit(LdapSession ldap, string nc, Creds creds)
+        internal static AuditInfo ReadAudit(LdapSession ldap, string nc, Creds creds)
         {
             var a = new AuditInfo();
             if (creds != null) { a.Note = "Skipped: SYSVOL is read with your own logon, and another account was chosen."; return a; }

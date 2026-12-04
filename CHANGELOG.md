@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-04
+Based on validation feedback from a production domain controller.
+### Changed
+- **Two-stage exposure rating.** Stage 1 asks whether a broad group's permissions allow reading an attribute. Stage 2 asks whether any object actually holds a value (a presence-only count; values are never requested). HIGH now needs both. Readable but not populated is LOW (a hygiene item). A count that could not finish is "manual validation required" (MEDIUM for high-risk attributes). The table has a new *Validation* column.
+- `userPassword` carries a caveat: being able to read it does not prove an AD password is stored there. `dSHeuristics` position 9 (fUserPwdSupport) is read and shown.
+- Permissions now show their full scope: this object only, this object and descendants, descendants only, which object class, which property or property set, inherited or explicit, allow or deny, and whether control access is needed. A "this object only" entry on an OU (for example Authenticated Users read on the Domain Controllers OU) is no longer treated as reaching the objects below it.
+- Pre-Windows 2000 Compatible Access with Authenticated Users is reported as a MEDIUM *configuration review*, not as an exposure.
+- Population counts are scoped to the object class that carries the attribute and stop at 10,000 ("10000+").
+### Added
+- **DCSync detection** done properly: DS-Replication-Get-Changes and Get-Changes-All are resolved by GUID on the domain head, both are needed, and the expected holders (domain controllers, Enterprise DCs, RODCs, Administrators, Domain and Enterprise Admins) are left out. GenericRead or unrelated extended rights are never read as DCSync. Other extended rights of broad groups on the domain head are listed as INFO.
+- **Parallel scan engine.** The Risk Scan rules, policy, trusts, forest settings and every exposure check run side by side on several LDAP connections pinned to the same DC (`--threads`, default 2-4). Each search page has a server-side time limit (`--timeout`, default 120 s); a search that hits it keeps what it has, and the scan lists it as an incomplete check instead of hanging. A busy DC is retried. The DC's port 389 is tested first (5 s) so an offline DC fails fast.
+- The SYSVOL audit read runs under a watchdog, so an unreachable DFS target no longer blocks the scan.
+- Cross-DC comparison (Replication Time Machine) reads all DCs in parallel and finds them with two searches instead of one read per DC: quicker in large forests and with offline DCs.
+- A LOW finding lists checks that did not finish, so an empty result is never mistaken for a clean one.
+
 ## [1.1.0] - 2026-12-04
 ### Added
 - **Attribute Exposure** (new tab, `ADLens.exe exposure`): for every attribute in the schema, which broad groups (Everyone, Authenticated Users, Domain Users, Domain Computers, Pre-Windows 2000 Compatible Access, Anonymous) can read it. Worked out from the real permissions (DACLs) of the domain, every OU and container and the default permissions of new users, computers and groups, including property sets, inherited-object-type scoping and the confidential bit (read property plus control access). Sensitive attributes first: LAPS (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker, TPM, gMSA, `userPassword`/`unixUserPassword`/`msSFU30Password`, credential roaming, `msDS-KeyCredentialLink`, replication metadata. A "you could read" count per sensitive attribute (counted with a presence filter that returns no attributes; values are never read). HTML and JSON output.

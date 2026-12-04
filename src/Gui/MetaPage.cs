@@ -159,12 +159,8 @@ namespace ADLens.Gui
                     {
                         var r = MetaReader.Resolve(ldap, id);
                         if (!all) dcs.Add(MetaReader.Read(ldap, r[0], r[1]));
-                        else
-                            foreach (var dc in MetaReader.DomainControllers(ldap, r[0]))
-                            {
-                                try { using (var s = new LdapSession(dc, creds)) dcs.Add(MetaReader.Read(s, r[0], r[1])); }
-                                catch (Exception ex) { notes.Add(new Insight(Risk.Medium, "Could not read " + dc + ": " + ex.Message + " (offline DC or firewall?)")); }
-                            }
+                        else dcs.AddRange(MetaReader.ReadAllDcs(MetaReader.DomainControllers(ldap, r[0]), r[0], r[1], creds, ScanOptions.AutoThreads * 2,
+                                                                m => { try { BeginInvoke(new Action(() => _f.Status(m))); } catch { } }, notes));
                     }
                     return Tuple.Create(dcs, notes);
                 });

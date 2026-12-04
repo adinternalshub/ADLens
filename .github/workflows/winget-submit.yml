@@ -1,0 +1,31 @@
+name: winget-submit
+
+# Run once by hand (Actions > winget-submit > Run workflow) to send the manifests in packaging/winget to
+# microsoft/winget-pkgs as a pull request. Needs the secret WINGET_TOKEN: a classic GitHub token with the
+# public_repo scope. Later versions are sent automatically by the winget job in build.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version folder under packaging/winget (for example 1.2.0)'
+        required: true
+        default: '1.2.0'
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submit to winget-pkgs with wingetcreate
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if (-not $env:WINGET_TOKEN) { throw 'Add the repository secret WINGET_TOKEN first (classic token, public_repo scope).' }
+          $dir = "packaging/winget/manifests/a/ADInternalsHub/ADLens/${{ inputs.version }}"
+          if (-not (Test-Path $dir)) { throw "No manifests in $dir" }
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          .\wingetcreate.exe submit --prtitle "New package: ADInternalsHub.ADLens version ${{ inputs.version }}" --token $env:WINGET_TOKEN $dir

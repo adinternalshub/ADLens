@@ -1,6 +1,6 @@
 // ADLens - Program.cs
 // Project: ADLens | Author: Jinish Kunjilikkattil | https://adinternalshub.com/ | MIT License
-// Entry point: the window by default, or a command (decode, switch, forest, meta) for the console and scripts.
+// Entry point: the window by default, or a command (decode, switch, forest, meta, scan, exposure, reference) for the console and scripts.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,7 +14,7 @@ namespace ADLens
     internal static class Program
     {
         private static readonly HashSet<string> Commands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { "help", "version", "decode", "switch", "forest", "meta", "scan", "reference", "/?", "-h", "--help", "-?" };
+            { "help", "version", "decode", "switch", "forest", "meta", "scan", "exposure", "reference", "/?", "-h", "--help", "-?" };
 
         /// <summary>True when ADLens runs a command in a console (used by --user to choose the password prompt).</summary>
         public static bool ConsoleMode;

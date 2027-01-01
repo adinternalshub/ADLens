@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: "ADInternals Lens (ADLens)"
+abstract: "Read-only Active Directory engineering tool: domain-wide risk scan with fix commands, attribute exposure (which broad groups can read sensitive attributes, and whether values are populated), replication history (who changed what, on which domain controller, when), dSHeuristics explorer and flag decoders. Runs without elevation."
+authors:
+  - family-names: Kunjilikkattil
+    given-names: Jinish
+    orcid: "https://orcid.org/0009-0006-7945-7485"
+    affiliation: ADInternals Hub
+    website: "https://adinternalshub.com/"
+repository-code: "https://github.com/adinternalshub/ADLens"
+url: "https://github.com/adinternalshub/ADLens"
+license: MIT
+version: "1.2.1"
+date-released: "2027-01-01"
+keywords:
+  - active-directory
+  - ldap
+  - replication
+  - dsheuristics
+  - security
+  - windows-server

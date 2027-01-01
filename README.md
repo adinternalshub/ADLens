@@ -15,6 +15,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License">
+  <a href="https://doi.org/10.5281/zenodo.25856143"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25856143.svg" alt="DOI"></a>
   <img src="https://img.shields.io/badge/platform-Windows-0078D6.svg" alt="Windows">
   <img src="https://img.shields.io/badge/.NET%20Framework-4.5%2B-512BD4.svg" alt=".NET Framework 4.5+">
   <img src="https://img.shields.io/badge/elevation-not%20required-2ea44f.svg" alt="No elevation required">
